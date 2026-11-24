@@ -69,12 +69,22 @@ function modelFullId(model: ModelInfo): string {
 	return `${model.provider}/${model.id}`;
 }
 
-function liveAvailableModels(ctx: ExtensionContext) {
+async function liveAvailableModels(ctx: ExtensionContext) {
+	// Older pi releases return void; newer registries return provider refresh diagnostics.
+	const refresh = ctx.modelRegistry.refresh as ((options?: { signal?: AbortSignal }) =>
+		void | Promise<void | { aborted: boolean; errors: ReadonlyMap<string, Error> }>) | undefined;
 	try {
-		ctx.modelRegistry.refresh?.();
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		ctx.ui.notify(`Could not refresh the model registry; using the last loaded choices. ${message}`, "warning");
+		const result = await refresh?.call(ctx.modelRegistry, { signal: ctx.signal });
+		if (result && (result.aborted || result.errors.size > 0)) {
+			const issues = [
+				...(result.aborted ? ["cancelled"] : []),
+				...(result.errors.size > 0 ? [`${result.errors.size} provider error(s)`] : []),
+			];
+			// Provider errors can contain request URLs or credentials. Do not display raw errors.
+			ctx.ui.notify(`Model registry refresh incomplete (${issues.join(", ")}); using the last loaded choices where needed.`, "warning");
+		}
+	} catch {
+		ctx.ui.notify("Could not refresh the model registry; using the last loaded choices.", "warning");
 	}
 	return ctx.modelRegistry.getAvailable();
 }
@@ -199,7 +209,7 @@ function metadataFor(agent: AgentConfig): string {
 }
 
 async function chooseModel(ctx: ExtensionContext, agent: AgentConfig): Promise<string | undefined | null> {
-	const models = liveAvailableModels(ctx).map((model) => modelFullId(model));
+	const models = (await liveAvailableModels(ctx)).map((model) => modelFullId(model));
 	const current = agent.model ?? INHERIT_MODEL_CHOICE;
 	const choices = [INHERIT_MODEL_CHOICE, ...models.filter((model) => model !== agent.model)];
 	if (agent.model && !choices.includes(agent.model)) choices.splice(1, 0, agent.model);
@@ -209,7 +219,7 @@ async function chooseModel(ctx: ExtensionContext, agent: AgentConfig): Promise<s
 }
 
 async function chooseThinking(ctx: ExtensionContext, agent: AgentConfig): Promise<string | undefined | null> {
-	const availableModels = liveAvailableModels(ctx).map(toModelInfo);
+	const availableModels = (await liveAvailableModels(ctx)).map(toModelInfo);
 	const effectiveModel = agent.model ?? (ctx.model ? modelFullId(ctx.model) : undefined);
 	const modelInfo = findModelInfo(effectiveModel, availableModels, ctx.model?.provider);
 	const levels = getSupportedThinkingLevels(modelInfo);

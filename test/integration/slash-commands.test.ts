@@ -139,6 +139,7 @@ function createCommandContext(
 	overrides: Partial<{
 		cwd: string;
 		hasUI: boolean;
+		signal: AbortSignal;
 		custom: (...args: unknown[]) => Promise<unknown>;
 		notify: (message: string, type?: string) => void;
 		confirm: (title: string, message: string) => Promise<boolean>;
@@ -147,7 +148,7 @@ function createCommandContext(
 		setToolsExpanded: (expanded: boolean) => void;
 		sessionManager: unknown;
 		modelRegistry: {
-			refresh?: () => void;
+			refresh?: (options?: { signal?: AbortSignal }) => void | Promise<unknown>;
 			getAvailable: () => Array<{ provider: string; id: string; reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>;
 			find?: (provider: string, id: string) => unknown;
 			hasConfiguredAuth?: (model: unknown) => boolean;
@@ -159,6 +160,7 @@ function createCommandContext(
 	return {
 		cwd: overrides.cwd ?? process.cwd(),
 		hasUI: overrides.hasUI ?? false,
+		signal: overrides.signal,
 		ui: {
 			notify: overrides.notify ?? ((_message: string) => {}),
 			confirm: overrides.confirm ?? (async () => false),
@@ -1613,6 +1615,69 @@ describe("subagents admin slash command", { skip: !available ? "slash-commands.t
 		});
 	});
 
+	it("awaits model refresh before offering newly discovered models", async () => {
+		await withIsolatedHome(async () => {
+			await withTempProject("pi-subagents-admin-model-refresh-", async (root) => {
+				const agentPath = path.join(root, ".pi", "agents", "auditor.md");
+				fs.writeFileSync(agentPath, "---\nname: auditor\ndescription: Audit things\n---\n\nAudit.\n", "utf-8");
+				const commands = registerAdmin([]);
+				const notifications: string[] = [];
+				let models = [{ provider: "test", id: "previous-model" }];
+				let reads = 0;
+				const registry = {
+					refresh: async () => {
+						await new Promise<void>((resolve) => setImmediate(resolve));
+						models = [{ provider: "test", id: "discovered-model" }];
+						return { aborted: false, errors: new Map() };
+					},
+					getAvailable: () => { reads++; return models; },
+				};
+				assert.equal(registry.getAvailable()[0]?.id, "previous-model");
+				await commands.get("subagents")!.handler("auditor model", createCommandContext({
+					cwd: root,
+					hasUI: true,
+					modelRegistry: registry,
+					notify: (message, type) => { if (type === "warning" || type === "error") notifications.push(message); },
+					select: async (_title, choices) => {
+						assert.ok(choices.includes("test/discovered-model"));
+						assert.equal(choices.includes("test/previous-model"), false);
+						return "test/discovered-model";
+					},
+				}));
+				assert.ok(reads >= 2);
+				assert.deepEqual(notifications, []);
+				assert.match(fs.readFileSync(agentPath, "utf-8"), /^model: test\/discovered-model$/m);
+			});
+		});
+	});
+
+	it("awaits refreshed thinking metadata before offering levels", async () => {
+		await withIsolatedHome(async () => {
+			await withTempProject("pi-subagents-admin-thinking-refresh-", async (root) => {
+				const agentPath = path.join(root, ".pi", "agents", "auditor.md");
+				fs.writeFileSync(agentPath, "---\nname: auditor\ndescription: Audit things\nmodel: test/discovered-model\n---\n\nAudit.\n", "utf-8");
+				const commands = registerAdmin([]);
+				let models: Array<{ provider: string; id: string; reasoning: boolean; thinkingLevelMap?: Record<string, string | null> }> = [];
+				await commands.get("subagents")!.handler("auditor thinking", createCommandContext({
+					cwd: root,
+					hasUI: true,
+					modelRegistry: {
+						refresh: async () => {
+							await new Promise<void>((resolve) => setImmediate(resolve));
+							models = [{ provider: "test", id: "discovered-model", reasoning: true, thinkingLevelMap: { max: "max" } }];
+						},
+						getAvailable: () => models,
+					},
+					select: async (_title, choices) => {
+						assert.ok(choices.includes("max"));
+						return "max";
+					},
+				}));
+				assert.match(fs.readFileSync(agentPath, "utf-8"), /^thinking: max$/m);
+			});
+		});
+	});
+
 	it("updates a project agent model without dumping metadata first", async () => {
 		await withIsolatedHome(async () => {
 			await withTempProject("pi-subagents-admin-model-", async (root) => {
@@ -1736,7 +1801,50 @@ describe("subagents admin slash command", { skip: !available ? "slash-commands.t
 		});
 	});
 
-	it("uses the inherited session model's thinking capabilities and warns on refresh failure", async () => {
+	for (const outcome of ["errors", "aborted", "both"] as const) it(`warns and retains choices when refresh returns ${outcome}`, async () => {
+		await withIsolatedHome(async () => {
+			await withTempProject("pi-subagents-admin-refresh-result-", async (root) => {
+				fs.writeFileSync(path.join(root, ".pi", "agents", "auditor.md"), "---\nname: auditor\ndescription: Audit things\n---\n\nAudit.\n", "utf-8");
+				const notifications: Array<{ message: string; type?: string }> = [];
+				const commands = registerAdmin([]);
+				const controller = new AbortController();
+				if (outcome !== "errors") controller.abort();
+				let selected = false;
+				const registry = {
+					async refresh(options?: { signal?: AbortSignal }) {
+						assert.equal(this, registry);
+						assert.equal(options?.signal, controller.signal);
+						return {
+							aborted: outcome !== "errors",
+							errors: new Map(outcome === "aborted" ? [] : [["test", new Error("secret-sentinel")]]),
+						};
+					},
+					getAvailable: () => [{ provider: "test", id: "cached-model" }],
+				};
+				await commands.get("subagents")!.handler("auditor model", createCommandContext({
+					cwd: root,
+					hasUI: true,
+					signal: controller.signal,
+					modelRegistry: registry,
+					select: async (_title, choices) => {
+						selected = true;
+						assert.ok(choices.includes("test/cached-model"));
+						return undefined;
+					},
+					notify: (message, type) => notifications.push({ message, type }),
+				}));
+				assert.equal(selected, true);
+				assert.equal(notifications.length, 1);
+				assert.equal(notifications[0]?.type, "warning");
+				assert.match(notifications[0]!.message, /refresh incomplete.*using the last loaded choices/);
+				if (outcome !== "errors") assert.match(notifications[0]!.message, /cancelled/);
+				if (outcome !== "aborted") assert.match(notifications[0]!.message, /1 provider error/);
+				assert.doesNotMatch(notifications[0]!.message, /secret-sentinel/);
+			});
+		});
+	});
+
+	for (const failureMode of ["sync", "async"] as const) it(`uses inherited thinking capabilities and warns on ${failureMode} refresh failure`, async () => {
 		await withIsolatedHome(async () => {
 			await withTempProject("pi-subagents-admin-inherited-thinking-", async (root) => {
 				fs.writeFileSync(path.join(root, ".pi", "agents", "auditor.md"), "---\nname: auditor\ndescription: Audit things\n---\n\nAudit.\n", "utf-8");
@@ -1747,7 +1855,9 @@ describe("subagents admin slash command", { skip: !available ? "slash-commands.t
 					hasUI: true,
 					model: { provider: "test", id: "plain-model" },
 					modelRegistry: {
-						refresh: () => { throw new Error("invalid models.json"); },
+						refresh: failureMode === "sync"
+							? () => { throw new Error("secret-sentinel"); }
+							: async () => { throw new Error("secret-sentinel"); },
 						getAvailable: () => [{ provider: "test", id: "plain-model", reasoning: false }],
 					},
 					select: async (title, choices) => {
@@ -1760,7 +1870,8 @@ describe("subagents admin slash command", { skip: !available ? "slash-commands.t
 
 				assert.equal(notifications.length, 1);
 				assert.equal(notifications[0]?.type, "warning");
-				assert.match(notifications[0]?.message ?? "", /using the last loaded choices.*invalid models\.json/);
+				assert.match(notifications[0]?.message ?? "", /using the last loaded choices/);
+				assert.doesNotMatch(notifications[0]?.message ?? "", /secret-sentinel/);
 			});
 		});
 	});

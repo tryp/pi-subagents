@@ -22,6 +22,45 @@ function createCtx(
 }
 
 describe("watchdog model selection", () => {
+	it("consumes replaced registry snapshots while preserving scope and auth precedence", () => {
+		const previous = { provider: "test", id: "previous-model", reasoning: true };
+		let models = [previous];
+		const authenticated = new Set(["test", "enabled"]);
+		const ctx = {
+			cwd: "/tmp/watchdog-model-selection",
+			model: { provider: "unauthenticated", id: "discovered-model" },
+			modelRegistry: {
+				getAvailable: () => [...models],
+				find: (provider: string, id: string) => models.find((model) => model.provider === provider && model.id === id),
+				hasConfiguredAuth: (model: { provider: string }) => authenticated.has(model.provider),
+			},
+			scopedModels: [] as Array<{ model: typeof previous }>,
+		};
+		assert.equal(resolveWatchdogModelInput(ctx as never, "test/previous-model").model, "test/previous-model");
+		assert.throws(() => resolveWatchdogModelInput(ctx as never, "test/discovered-model"), /was not found/);
+
+		const discovered = { provider: "test", id: "discovered-model", reasoning: true };
+		const enabled = { ...discovered, provider: "enabled" };
+		models = [previous, discovered, enabled, { ...discovered, provider: "unauthenticated" }];
+		const qualified = resolveWatchdogModelInput(ctx as never, "test/discovered-model:high");
+		assert.equal(qualified.model, "test/discovered-model");
+		assert.equal(qualified.thinking, "high");
+		assert.equal(qualified.registryModel, discovered);
+		assert.equal(ctx.scopedModels.length, 0);
+
+		// Ignore the unauthenticated current provider, then honor an explicit enabled match.
+		authenticated.delete("enabled");
+		assert.equal(resolveWatchdogModelInput(ctx as never, "discovered-model").model, "test/discovered-model");
+		authenticated.add("enabled");
+		ctx.model = { provider: "test", id: "previous-model" };
+		ctx.scopedModels = [{ model: enabled }];
+		assert.equal(resolveWatchdogModelInput(ctx as never, "discovered-model").model, "enabled/discovered-model");
+		assert.equal(resolveWatchdogModelInput(ctx as never, "test/discovered-model").model, "test/discovered-model");
+
+		authenticated.delete("test");
+		assert.throws(() => resolveWatchdogModelInput(ctx as never, "test/discovered-model"), /not authenticated/);
+	});
+
 	it("recommends Opus 4.8 high when the main session is GPT 5.5", () => {
 		const recommendation = recommendStrongWatchdogModel(createCtx({ provider: "openai-codex", id: "gpt-5.5" }));
 

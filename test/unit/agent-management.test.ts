@@ -668,6 +668,60 @@ Drive the failing test first.
 		assert.match(readText(listed), /Invalid JSON chain/);
 	});
 
+	it("reads refreshed management catalogs without expanding the enabled scope", () => {
+		const previous = { provider: "test", id: "previous-model" };
+		const discovered = { provider: "test", id: "discovered-model" };
+		let models = [previous];
+		const ctx = {
+			cwd: tempDir,
+			modelRegistry: {
+				getAvailable: () => [...models],
+				getAll: () => [...models],
+			},
+			scopedModels: [] as Array<{ model: typeof previous }>,
+		};
+		for (const action of ["list", "models"] as const) {
+			const text = readText(handleManagementAction(action, {}, ctx as never));
+			assert.match(text, /previous-model/);
+			assert.doesNotMatch(text, /discovered-model/);
+		}
+
+		models = [previous, discovered];
+		for (const action of ["list", "models"] as const) {
+			assert.match(readText(handleManagementAction(action, {}, ctx as never)), /discovered-model/);
+		}
+		assert.equal(ctx.scopedModels.length, 0, "discovery must not enable models");
+		ctx.scopedModels = [{ model: previous }];
+		for (const action of ["list", "models"] as const) {
+			assert.doesNotMatch(readText(handleManagementAction(action, {}, ctx as never)), /discovered-model/);
+		}
+		ctx.scopedModels = [{ model: discovered }];
+		for (const action of ["list", "models"] as const) {
+			assert.match(readText(handleManagementAction(action, {}, ctx as never)), /discovered-model/);
+		}
+	});
+
+	it("resolves a newly discovered qualified model during management updates", () => {
+		const previous = { provider: "test", id: "previous-model" };
+		let models = [previous];
+		const ctx = {
+			cwd: tempDir,
+			modelRegistry: { getAvailable: () => [...models] },
+			scopedModels: [{ model: previous }],
+		};
+		const created = handleCreate({ config: {
+			name: "audit", description: "Audit", scope: "project", model: "test/discovered-model",
+		} }, ctx as never);
+		assert.match(readText(created), /^Created agent 'audit'/);
+		assert.match(readText(created), /not in the current authenticated model scope/);
+
+		models = [previous, { provider: "test", id: "discovered-model" }];
+		const updated = handleUpdate({ agent: "audit", config: { model: "test/discovered-model" } }, ctx as never);
+		assert.match(readText(updated), /^Updated agent 'audit'/);
+		assert.doesNotMatch(readText(updated), /not in the current authenticated model scope/);
+		assert.deepEqual(ctx.scopedModels, [{ model: previous }], "qualified lookup must not change enabled scope");
+	});
+
 	it("lists registered models by provider and credential state without builtin model mappings", () => {
 		const ctx = {
 			cwd: tempDir,
