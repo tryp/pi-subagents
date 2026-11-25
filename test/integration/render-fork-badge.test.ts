@@ -6,11 +6,15 @@ type RenderSubagentResult = (
 	result: {
 		content: Array<{ type: "text"; text: string }>;
 		isError?: boolean;
+		// Loose on purpose: this stub exists to avoid importing the module's real
+		// types through the dynamic import below, so it must tolerate the fields
+		// the renderer actually reads (totalSteps, chainAgents, progress,
+		// currentStepIndex, ...) without enumerating them.
 		details?: {
 			mode: "single" | "parallel" | "chain" | "management";
 			context?: "fresh" | "fork";
 			results: unknown[];
-		};
+		} & Record<string, unknown>;
 	},
 	options: { expanded: boolean },
 	theme: {

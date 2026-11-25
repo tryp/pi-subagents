@@ -136,6 +136,7 @@ interface TaskParam {
 	contextFiles?: { required?: string[]; optional?: string[] };
 	cwd?: string;
 	count?: number;
+	label?: string;
 	output?: string | boolean;
 	outputMode?: "inline" | "file-only";
 	reads?: string[] | boolean;
