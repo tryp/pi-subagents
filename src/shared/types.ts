@@ -422,6 +422,7 @@ export interface ChildWatchdogProgress {
 export interface AgentProgress {
 	index: number;
 	agent: string;
+	label?: string;
 	status: "pending" | "running" | "completed" | "failed" | "detached";
 	activityState?: ActivityState;
 	task: string;
@@ -1294,6 +1295,8 @@ export interface RunSyncOptions {
 	artifactConfig?: ArtifactConfig;
 	runId: string;
 	index?: number;
+	/** Optional user-facing label for this child, used only in display surfaces. */
+	label?: string;
 	sessionDir?: string;
 	sessionFile?: string;
 	share?: boolean;

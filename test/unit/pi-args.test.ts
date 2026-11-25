@@ -10,6 +10,7 @@ import { CHILD_TOOL_DIAGNOSTIC_PATH_ENV, REQUIRED_CHILD_TOOLS_ENV } from "../../
 import { CHILD_WATCHDOG_CONFIG_ENV } from "../../src/watchdog/child-status.ts";
 import {
 	SUBAGENT_FANOUT_CHILD_ENV,
+	SUBAGENT_CHILD_LABEL_ENV,
 	SUBAGENT_PARENT_CHILD_INDEX_ENV,
 	SUBAGENT_PARENT_CAPABILITY_TOKEN_ENV,
 	SUBAGENT_PARENT_CONTROL_INBOX_ENV,
@@ -43,6 +44,7 @@ const originalEnv = {
 	PI_SUBAGENT_PARENT_CAPABILITY_TOKEN: process.env.PI_SUBAGENT_PARENT_CAPABILITY_TOKEN,
 	PI_SUBAGENT_PARENT_SESSION: process.env.PI_SUBAGENT_PARENT_SESSION,
 	PI_SUBAGENT_RUN_ID: process.env.PI_SUBAGENT_RUN_ID,
+	[SUBAGENT_CHILD_LABEL_ENV]: process.env[SUBAGENT_CHILD_LABEL_ENV],
 	PI_SUBAGENT_EXPECTED_WORKTREE_ROOT: process.env.PI_SUBAGENT_EXPECTED_WORKTREE_ROOT,
 	PI_SUBAGENT_ALLOW_CROSS_PROJECT_WRITES: process.env.PI_SUBAGENT_ALLOW_CROSS_PROJECT_WRITES,
 };
@@ -126,6 +128,23 @@ afterEach(() => {
 });
 
 describe("buildPiArgs session wiring", () => {
+	it("passes child labels only when provided", () => {
+		const inheritedLabel = process.env[SUBAGENT_CHILD_LABEL_ENV];
+		delete process.env[SUBAGENT_CHILD_LABEL_ENV];
+		try {
+			const base = {
+				baseArgs: ["-p"], task: "work", sessionEnabled: false,
+				inheritProjectContext: false, inheritSkills: false,
+				childAgentName: "worker", childIndex: 0,
+			};
+			assert.equal(buildPiArgs({ ...base, childLabel: "pi-mono-wake-cache" }).env[SUBAGENT_CHILD_LABEL_ENV], "pi-mono-wake-cache");
+			assert.equal(buildPiArgs(base).env[SUBAGENT_CHILD_LABEL_ENV], undefined);
+		} finally {
+			if (inheritedLabel === undefined) delete process.env[SUBAGENT_CHILD_LABEL_ENV];
+			else process.env[SUBAGENT_CHILD_LABEL_ENV] = inheritedLabel;
+		}
+	});
+
 	it("binds an assigned worktree into the child environment and installs its tool-call guard", () => {
 		const expectedCwd = path.resolve("tmp/assigned-lane");
 		const { args, env } = buildPiArgs({

@@ -2668,6 +2668,7 @@ async function runForegroundParallelTasks(input: ForegroundParallelRunInput): Pr
 			intercomEvents: input.intercomEvents,
 			runId: input.runId,
 			index,
+			label: task.label,
 			sessionDir: input.sessionDirForIndex(index),
 			sessionFile: input.sessionFileForTask(task.agent, index, input.modelOverrides[index]),
 			share: input.shareEnabled,

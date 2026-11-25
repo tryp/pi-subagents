@@ -1279,6 +1279,7 @@ async function runSingleStep(
 				runId: ctx.id,
 				childAgentName: step.agent,
 				childIndex: ctx.flatIndex,
+				childLabel: step.label,
 				parentEventSink: ctx.nestedRoute?.eventSink,
 				parentControlInbox: ctx.nestedRoute?.controlInbox,
 				parentRootRunId: ctx.nestedRoute?.rootRunId,

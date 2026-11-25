@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import {
 	SUBAGENT_CHILD_AGENT_ENV,
 	SUBAGENT_CHILD_INDEX_ENV,
+	SUBAGENT_CHILD_LABEL_ENV,
 	SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV,
 	SUBAGENT_ORCHESTRATOR_TARGET_ENV,
 	SUBAGENT_RUN_ID_ENV,
@@ -120,6 +121,7 @@ function readChildMetadata(): {
 	runId: string;
 	agent: string;
 	childIndex: number;
+	label?: string;
 	orchestratorTarget?: string;
 	orchestratorSessionId?: string;
 	childTarget?: string;
@@ -129,12 +131,14 @@ function readChildMetadata(): {
 	const agent = readTextEnv(SUBAGENT_CHILD_AGENT_ENV);
 	const rawIndex = readTextEnv(SUBAGENT_CHILD_INDEX_ENV);
 	const orchestratorSessionId = readTextEnv(SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV);
+	const label = readTextEnv(SUBAGENT_CHILD_LABEL_ENV);
 	if (!channelDir || !runId || !agent || !orchestratorSessionId || rawIndex === undefined || !/^\d+$/.test(rawIndex)) return undefined;
 	return {
 		channelDir,
 		runId,
 		agent,
 		childIndex: Number(rawIndex),
+		...(label ? { label } : {}),
 		orchestratorTarget: readTextEnv(SUBAGENT_ORCHESTRATOR_TARGET_ENV),
 		orchestratorSessionId,
 		childTarget: readTextEnv("PI_SUBAGENT_INTERCOM_SESSION_NAME"),
@@ -154,13 +158,14 @@ function formatChildMessage(input: {
 	runId: string;
 	agent: string;
 	childIndex: number;
+	label?: string;
 	childTarget?: string;
 }): string {
 	const lines = [
 		reasonHeading(input.reason),
 		`Run: ${input.runId}`,
 		`Agent: ${input.agent}`,
-		`Child index: ${input.childIndex}`,
+		input.label ? `Child index: ${input.childIndex} (${input.label})` : `Child index: ${input.childIndex}`,
 	];
 	if (input.childTarget) lines.push(`Child intercom target: ${input.childTarget}`);
 	lines.push("");

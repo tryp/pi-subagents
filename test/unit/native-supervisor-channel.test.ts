@@ -13,6 +13,7 @@ import {
 import {
 	SUBAGENT_CHILD_AGENT_ENV,
 	SUBAGENT_CHILD_INDEX_ENV,
+	SUBAGENT_CHILD_LABEL_ENV,
 	SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV,
 	SUBAGENT_ORCHESTRATOR_TARGET_ENV,
 	SUBAGENT_RUN_ID_ENV,
@@ -25,6 +26,7 @@ const TEST_CHANNEL_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-na
 const savedEnv = {
 	[SUBAGENT_CHILD_AGENT_ENV]: process.env[SUBAGENT_CHILD_AGENT_ENV],
 	[SUBAGENT_CHILD_INDEX_ENV]: process.env[SUBAGENT_CHILD_INDEX_ENV],
+	[SUBAGENT_CHILD_LABEL_ENV]: process.env[SUBAGENT_CHILD_LABEL_ENV],
 	[SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV]: process.env[SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV],
 	[SUBAGENT_ORCHESTRATOR_TARGET_ENV]: process.env[SUBAGENT_ORCHESTRATOR_TARGET_ENV],
 	[SUBAGENT_RUN_ID_ENV]: process.env[SUBAGENT_RUN_ID_ENV],
@@ -118,6 +120,7 @@ function restoreEnv(): void {
 
 beforeEach(() => {
 	delete process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
+	delete process.env[SUBAGENT_CHILD_LABEL_ENV];
 });
 
 afterEach(() => {
@@ -648,7 +651,7 @@ describe("native supervisor channel", () => {
 		}
 	});
 
-	it("persists canonical requestId alongside legacy id for child progress updates", async () => {
+	it("includes optional child labels in notices and preserves the unlabeled fallback", async () => {
 		const runId = `run-${randomUUID()}`;
 		const channelDir = testChannelDir(runId, "worker", 0);
 		createdChannels.push(channelDir);
@@ -658,6 +661,7 @@ describe("native supervisor channel", () => {
 		process.env[SUBAGENT_RUN_ID_ENV] = runId;
 		process.env[SUBAGENT_CHILD_AGENT_ENV] = "worker";
 		process.env[SUBAGENT_CHILD_INDEX_ENV] = "0";
+		process.env[SUBAGENT_CHILD_LABEL_ENV] = "pi-mono-wake-cache";
 		const registeredTools = new Map<string, { execute: (_id: string, params: { reason: string; message?: string }) => Promise<unknown> | unknown }>();
 		const pi = {
 			getAllTools: () => [...registeredTools.keys()].map((name) => ({ name })),
@@ -667,9 +671,18 @@ describe("native supervisor channel", () => {
 		const result = await registeredTools.get("contact_supervisor")!.execute("contact", { reason: "progress_update", message: "Progress" }) as { details?: { requestId?: string } };
 		const requestId = result.details?.requestId;
 		assert.equal(typeof requestId, "string");
-		const persisted = JSON.parse(fs.readFileSync(requestFile(runId, requestId!), "utf-8")) as { requestId?: string; id?: string };
+		const persisted = JSON.parse(fs.readFileSync(requestFile(runId, requestId!), "utf-8")) as { requestId?: string; id?: string; message?: string };
 		assert.equal(persisted.requestId, requestId);
 		assert.equal(persisted.id, requestId);
+		assert.match(persisted.message ?? "", /Child index: 0 \(pi-mono-wake-cache\)/);
+
+		delete process.env[SUBAGENT_CHILD_LABEL_ENV];
+		const fallbackResult = await registeredTools.get("contact_supervisor")!.execute("contact", { reason: "progress_update", message: "Still working" }) as { details?: { requestId?: string } };
+		const fallbackId = fallbackResult.details?.requestId;
+		assert.equal(typeof fallbackId, "string");
+		const fallback = JSON.parse(fs.readFileSync(requestFile(runId, fallbackId!), "utf-8")) as { message?: string };
+		assert.match(fallback.message ?? "", /^Child index: 0$/m);
+		assert.doesNotMatch(fallback.message ?? "", /Child index: 0 \(/);
 	});
 
 	it("removes the request file when a child supervisor ask is cancelled", async () => {
