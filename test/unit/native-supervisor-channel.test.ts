@@ -203,6 +203,85 @@ describe("native supervisor channel", () => {
 		liveChannel.dispose();
 	});
 
+	it("records one dropped diagnostic when the UI context is unavailable", async () => {
+		const currentSessionId = `session-${randomUUID()}`;
+		const runId = `run-${randomUUID()}`;
+		writeRequest({ sessionId: currentSessionId, runId });
+		const entries: Array<{ type: string; data?: { reason?: string } }> = [];
+		const pi = {
+			getAllTools: () => [],
+			registerTool: () => {},
+			sendMessage: () => assert.fail("must not send without UI context"),
+			appendEntry: (type: string, data?: { reason?: string }) => { entries.push({ type, data }); },
+			getSessionName: () => "shared-name",
+		};
+		const channel = createNativeSupervisorChannel(pi as never, makeState(currentSessionId, null));
+
+		channel.start();
+		await new Promise((resolve) => setTimeout(resolve, 550));
+		channel.dispose();
+
+		assert.deepEqual(entries.map((entry) => [entry.type, entry.data?.reason]), [["subagent_supervisor_dropped", "no_ui_context"]]);
+	});
+
+	it("records one dropped diagnostic when no child runs are live", async () => {
+		const currentSessionId = `session-${randomUUID()}`;
+		const runId = `run-${randomUUID()}`;
+		writeRequest({ sessionId: currentSessionId, runId });
+		const entries: Array<{ type: string; data?: { reason?: string } }> = [];
+		const ctx = {
+			cwd: process.cwd(),
+			hasUI: false,
+			sessionManager: { getSessionId: () => currentSessionId, getSessionFile: () => null, getEntries: () => [] },
+		};
+		const pi = {
+			getAllTools: () => [],
+			registerTool: () => {},
+			sendMessage: () => assert.fail("must not send without live children"),
+			appendEntry: (type: string, data?: { reason?: string }) => { entries.push({ type, data }); },
+			getSessionName: () => "shared-name",
+		};
+		const state = makeState(currentSessionId, ctx);
+		state.asyncJobs.set("test-live", { asyncId: "test-live", asyncDir: "", status: "complete" });
+		const channel = createNativeSupervisorChannel(pi as never, state);
+
+		channel.start();
+		await new Promise((resolve) => setTimeout(resolve, 550));
+		channel.dispose();
+
+		assert.deepEqual(entries.map((entry) => [entry.type, entry.data?.reason]), [["subagent_supervisor_dropped", "no_live_children"]]);
+	});
+
+	it("retries a request after sendMessage throws", async () => {
+		const currentSessionId = `session-${randomUUID()}`;
+		const runId = `run-${randomUUID()}`;
+		const requestId = writeRequest({ sessionId: currentSessionId, runId });
+		const entries: Array<{ type: string }> = [];
+		let sends = 0;
+		const ctx = {
+			cwd: process.cwd(),
+			hasUI: false,
+			sessionManager: { getSessionId: () => currentSessionId, getSessionFile: () => null, getEntries: () => [] },
+		};
+		const pi = {
+			getAllTools: () => [],
+			registerTool: () => {},
+			sendMessage: () => { sends++; if (sends === 1) throw new Error("send failed"); },
+			appendEntry: (type: string) => { entries.push({ type }); },
+			getSessionName: () => "shared-name",
+		};
+		const channel = createNativeSupervisorChannel(pi as never, makeState(currentSessionId, ctx));
+
+		channel.start();
+		await new Promise((resolve) => setTimeout(resolve, 550));
+		assert.equal(channel.pending.has(requestId), true);
+		channel.dispose();
+
+		assert.equal(sends, 2);
+		assert.equal(channel.pending.has(requestId), false, "dispose clears the successfully delivered pending request");
+		assert.deepEqual(entries, []);
+	});
+
 	it("triggers a turn when delivering supervisor requests that expect a reply", () => {
 		const currentSessionId = `session-${randomUUID()}`;
 		const runId = `run-${randomUUID()}`;

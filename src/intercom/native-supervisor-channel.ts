@@ -667,6 +667,7 @@ export function createNativeSupervisorChannel(
 	const channelRoot = options.channelRoot ?? SUPERVISOR_CHANNEL_ROOT;
 	const pending = new Map<string, PendingSupervisorRequest>();
 	const seenFiles = new Set<string>();
+	const droppedFiles = new Set<string>();
 	let poller: ReturnType<typeof setInterval> | undefined;
 	let lastStaleCleanupAt = 0;
 
@@ -686,11 +687,42 @@ export function createNativeSupervisorChannel(
 		}
 	};
 
+	const recordDropped = (file: string, request: SupervisorRequest, reason: "no_ui_context" | "no_live_children"): void => {
+		if (droppedFiles.has(file)) return;
+		droppedFiles.add(file);
+		try {
+			pi.appendEntry("subagent_supervisor_dropped", {
+				version: 1,
+				requestId: request.requestId,
+				runId: request.runId,
+				reason,
+			});
+		} catch {
+			// Best-effort diagnostics must not interfere with request delivery.
+		}
+	};
+
 	const poll = (): void => {
 		cleanupStaleChannelsIfDue();
 		const ctx = state.lastUiContext;
-		if (!ctx) return;
-		if (!hasLiveChildRuns(state)) return;
+		if (!ctx) {
+			const sessionId = state.currentSessionId;
+			if (!sessionId) return;
+			for (const { channelDir, file } of listRequestFiles(channelRoot)) {
+				if (seenFiles.has(file) || droppedFiles.has(file)) continue;
+				const request = parseRequestFile(file, channelDir);
+				if (request?.orchestratorSessionId === sessionId) recordDropped(file, request, "no_ui_context");
+			}
+			return;
+		}
+		if (!hasLiveChildRuns(state)) {
+			for (const { channelDir, file } of listRequestFiles(channelRoot)) {
+				if (seenFiles.has(file) || droppedFiles.has(file)) continue;
+				const request = parseRequestFile(file, channelDir);
+				if (request && requestMatchesContext(request, state, ctx)) recordDropped(file, request, "no_live_children");
+			}
+			return;
+		}
 		refreshPendingRequests(pending, state, ctx);
 		const now = Date.now();
 		for (const { channelDir, file } of listRequestFiles(channelRoot)) {
@@ -703,26 +735,29 @@ export function createNativeSupervisorChannel(
 				cleanupRequestLifecycle(request, lifecycle);
 				continue;
 			}
+			// Wake idle parents for asks; streaming parents steer the request into the current turn.
+			try {
+				pi.sendMessage({
+					customType: "subagent_supervisor_request",
+					content: requestVisibleText(request),
+					display: true,
+					details: {
+						requestId: request.requestId,
+						id: request.requestId,
+						reason: request.reason,
+						expectsReply: request.expectsReply,
+						runId: request.runId,
+						agent: request.agent,
+						childIndex: request.childIndex,
+					},
+				}, request.expectsReply ? { triggerTurn: true } : undefined);
+			} catch {
+				// Keep the request unseen so the next poll retries delivery.
+				continue;
+			}
 			seenFiles.add(file);
 			if (request.expectsReply) pending.set(request.requestId, request);
-			else {
-				removeRequestFile(request.requestFile);
-			}
-			// Wake idle parents for asks; streaming parents steer the request into the current turn.
-			pi.sendMessage({
-				customType: "subagent_supervisor_request",
-				content: requestVisibleText(request),
-				display: true,
-				details: {
-					requestId: request.requestId,
-					id: request.requestId,
-					reason: request.reason,
-					expectsReply: request.expectsReply,
-					runId: request.runId,
-					agent: request.agent,
-					childIndex: request.childIndex,
-				},
-			}, request.expectsReply ? { triggerTurn: true } : undefined);
+			else removeRequestFile(request.requestFile);
 			if (request.expectsReply) {
 				(pi as { events?: IntercomEventBus }).events?.emit(INTERCOM_DETACH_REQUEST_EVENT, {
 					requestId: request.requestId,
