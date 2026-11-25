@@ -65,13 +65,36 @@ function runIdsFromMessage(message: unknown): string[] {
 	return Array.isArray(runIds) ? runIds.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
 }
 
-function bestEffortTelemetry(pi: Pick<ExtensionAPI, "appendEntry">, counters: { skipped: number; unreadable: number }): void {
-	if (counters.skipped === 0 && counters.unreadable === 0) return;
+// surfaced = this sweep put the run id into a message; acknowledged = the message_start handler consumed its completion notice;
+// resurfaced = an unacknowledged run from history was surfaced again; unreadable = the run's ack record could not be read.
+type PendingOutcome = "surfaced" | "acknowledged" | "resurfaced" | "unreadable";
+interface SweepTelemetry {
+	skipped: number;
+	unreadable: number;
+	outcomes: Record<string, PendingOutcome>;
+	truncated: number;
+}
+
+function recordOutcome(telemetry: SweepTelemetry, runId: string, outcome: PendingOutcome): void {
+	// Keep the most actionable failure when an unreadable ack also gets surfaced.
+	if (telemetry.outcomes[runId] === "unreadable" || telemetry.outcomes[runId] === "acknowledged") return;
+	if (Object.hasOwn(telemetry.outcomes, runId)) {
+		telemetry.outcomes[runId] = outcome;
+		return;
+	}
+	if (Object.keys(telemetry.outcomes).length < 50) telemetry.outcomes[runId] = outcome;
+	else telemetry.truncated++;
+}
+
+function bestEffortTelemetry(pi: Pick<ExtensionAPI, "appendEntry">, telemetry: SweepTelemetry): void {
+	if (telemetry.skipped === 0 && telemetry.unreadable === 0 && Object.keys(telemetry.outcomes).length === 0 && telemetry.truncated === 0) return;
 	try {
 		pi.appendEntry("subagent_pending_results_sweep", {
-			version: 1,
-			skipped: counters.skipped,
-			unreadable: counters.unreadable,
+			version: 2,
+			skipped: telemetry.skipped,
+			unreadable: telemetry.unreadable,
+			outcomes: telemetry.outcomes,
+			truncated: telemetry.truncated,
 		});
 	} catch {
 		// The sweep must not interfere with the parent turn.
@@ -89,15 +112,20 @@ export function registerPendingResultsSweep(
 	pi.on("session_compact", () => { sweepNeeded = true; });
 	pi.on("message_start", (event) => {
 		const message = (event as { message?: unknown }).message;
-		const counters = { skipped: 0, unreadable: 0 };
+		const telemetry: SweepTelemetry = { skipped: 0, unreadable: 0, outcomes: {}, truncated: 0 };
 		const runIds = runIdsFromMessage(message);
 		for (const runId of runIds) {
 			const asyncDir = state.asyncJobs.get(runId)?.asyncDir ?? path.join(asyncDirRoot, runId);
-			if (markAcknowledged(asyncDir, runId)) state.consumedCompletionRuns?.add(runId);
-			else counters.unreadable++;
+			if (markAcknowledged(asyncDir, runId)) {
+				state.consumedCompletionRuns?.add(runId);
+				recordOutcome(telemetry, runId, "acknowledged");
+			} else {
+				telemetry.unreadable++;
+				recordOutcome(telemetry, runId, "unreadable");
+			}
 		}
 		if (runIds.length > 0) sweepNeeded = true;
-		bestEffortTelemetry(pi, counters);
+		bestEffortTelemetry(pi, telemetry);
 	});
 
 	pi.on("agent_settled", (_event, ctx) => {
@@ -113,7 +141,7 @@ export function sweepPendingResults(
 	asyncDirRoot: string,
 	ctx: ExtensionContext,
 ): boolean {
-	const counters = { skipped: 0, unreadable: 0 };
+	const counters: SweepTelemetry = { skipped: 0, unreadable: 0, outcomes: {}, truncated: 0 };
 	try {
 		const sessionId = ctx.sessionManager.getSessionId();
 		if (!sessionId) return false;
@@ -121,7 +149,7 @@ export function sweepPendingResults(
 		try {
 			runs = listAsyncRuns(asyncDirRoot, { sessionId, reconcile: false });
 		} catch {
-			bestEffortTelemetry(pi, { skipped: 0, unreadable: 1 });
+			bestEffortTelemetry(pi, { ...counters, unreadable: 1 });
 			return true;
 		}
 		let historyEntries: unknown[] = [];
@@ -138,7 +166,10 @@ export function sweepPendingResults(
 		for (const run of runs) {
 			const ack = readAcknowledged(run.asyncDir, run.id);
 			if (ack.acknowledged) acknowledged.add(run.id);
-			if (ack.unreadable) counters.unreadable++;
+			if (ack.unreadable) {
+				counters.unreadable++;
+				recordOutcome(counters, run.id, "unreadable");
+			}
 		}
 		const candidates: PendingResultRun[] = runs.map((run) => ({
 			id: run.id,
@@ -154,6 +185,10 @@ export function sweepPendingResults(
 			bestEffortTelemetry(pi, counters);
 			return false;
 		}
+		// surfaced means this sweep put the run id into a message; resurfaced means the prior notice is still in history and unacknowledged.
+		for (const runId of rendered.shownRunIds) {
+			recordOutcome(counters, runId, history.runIds.has(runId) ? "resurfaced" : "surfaced");
+		}
 		pi.sendMessage(
 			{
 				customType: PENDING_MESSAGE_TYPE,
@@ -166,7 +201,7 @@ export function sweepPendingResults(
 		bestEffortTelemetry(pi, counters);
 		return true;
 	} catch {
-		bestEffortTelemetry(pi, { skipped: counters.skipped, unreadable: counters.unreadable + 1 });
+		bestEffortTelemetry(pi, { ...counters, unreadable: counters.unreadable + 1 });
 		return true;
 	}
 }
