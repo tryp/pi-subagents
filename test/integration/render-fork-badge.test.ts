@@ -604,6 +604,29 @@ describe("renderSubagentResult fork indicator", () => {
 		assert.doesNotMatch(text, /Agent 1: worker/);
 	});
 
+	it("shows optional labels on top-level parallel result rows without changing counts", () => {
+		const widget = renderSubagentResult!({
+			content: [{ type: "text", text: "(running...)" }],
+			details: {
+				mode: "parallel",
+				totalSteps: 3,
+				results: [{
+					agent: "worker",
+					task: "first",
+					exitCode: 0,
+					messages: [],
+					usage: emptyUsage,
+					progress: { index: 0, agent: "worker", label: "pi-mono-wake-cache", status: "running", task: "first", recentTools: [], recentOutput: [], toolCount: 1, tokens: 0, durationMs: 10 },
+				}],
+				progress: [{ index: 0, agent: "worker", label: "pi-mono-wake-cache", status: "running", task: "first", recentTools: [], recentOutput: [], toolCount: 1, tokens: 0, durationMs: 10 }],
+			},
+		}, { expanded: false }, theme);
+
+		const text = widget.render(120).join("\n");
+		assert.match(text, /parallel · 1 agent running · 0\/3 done/);
+		assert.match(text, /Agent 1\/3: pi-mono-wake-cache \(worker\)/);
+	});
+
 	it("shows mixed done/running counters for top-level parallel mode", () => {
 		const widget = renderSubagentResult!({
 			content: [{ type: "text", text: "(running...)" }],
@@ -647,7 +670,7 @@ describe("renderSubagentResult fork indicator", () => {
 					exitCode: 0,
 					messages: [],
 					usage: emptyUsage,
-					progress: { index: 0, agent: "scout", status: "running", task: "scan", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 },
+					progress: { index: 0, agent: "scout", label: "pi-mono-wake-cache", status: "running", task: "scan", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 },
 				}, {
 					agent: "reviewer",
 					task: "review",
@@ -656,13 +679,13 @@ describe("renderSubagentResult fork indicator", () => {
 					usage: emptyUsage,
 					progress: { index: 1, agent: "reviewer", status: "running", task: "review", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 },
 				}],
-				progress: [{ index: 0, agent: "scout", status: "running", task: "scan", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 }, { index: 1, agent: "reviewer", status: "running", task: "review", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 }],
+				progress: [{ index: 0, agent: "scout", label: "pi-mono-wake-cache", status: "running", task: "scan", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 }, { index: 1, agent: "reviewer", status: "running", task: "review", recentTools: [], recentOutput: [], toolCount: 0, tokens: 0, durationMs: 0 }],
 			},
 		}, { expanded: false }, theme);
 
 		const text = widget.render(120).join("\n");
 		assert.match(text, /chain · step 1\/3 · parallel group: 2 agents running · 0\/3 done/);
-		assert.match(text, /Agent 1\/3: scout/);
+		assert.match(text, /Agent 1\/3: pi-mono-wake-cache \(scout\)/);
 		assert.match(text, /Agent 2\/3: reviewer/);
 		assert.doesNotMatch(text, /Step 1: scout/);
 	});

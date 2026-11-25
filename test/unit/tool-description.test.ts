@@ -48,6 +48,8 @@ describe("registered subagent tool description", () => {
 		assert.match(description, /proactive skill subagent suggestions/i);
 		assert.doesNotMatch(description, /disabled builtins/i);
 		assert.match(description, /output\?,reads\?,progress\?/i);
+		assert.match(COMPACT_SUBAGENT_TOOL_DESCRIPTION, /Task keys: cwd, skill, model, label/i);
+		assert.match(description, /PARALLEL: \{ tasks: \[\{agent,task,label\?/i);
 		assert.match(description, /cache-friendly PARALLEL batches, prefer one agent and one model.*top-level model default/i);
 		assert.match(description, /contextFiles lists identical and ordered/i);
 		assert.match(description, /system prompts are batch-stable by default.*per-child directives in user messages/i);

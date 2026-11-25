@@ -25,8 +25,8 @@ export const FULL_SUBAGENT_TOOL_DESCRIPTION = `Delegate to subagents or manage a
 EXECUTION (use exactly ONE mode):
 • Before executing, use { action: "list" } to inspect configured agents/chains. Only execute agents listed and enabled.
 • SINGLE: { agent, task?, readOnly?, overrideWriterGuard? } - one task; omit task for self-contained agents
-• CHAIN: { chain: [{agent:"agent-a"}, {parallel:[{agent:"agent-b",count:3}]}], readOnly?, overrideWriterGuard? } - sequential pipeline with optional parallel fan-out
-• PARALLEL: { tasks: [{agent,task,count?,output?,reads?,progress?}, ...], concurrency?: number, worktree?: true, readOnly?, overrideWriterGuard? } - concurrent execution (worktree: isolate each task in a git worktree)
+• CHAIN: { chain: [{agent:"agent-a",label?}, {parallel:[{agent:"agent-b",label?,count:3}]}], readOnly?, overrideWriterGuard? } - sequential pipeline with optional parallel fan-out
+• PARALLEL: { tasks: [{agent,task,label?,count?,output?,reads?,progress?}, ...], concurrency?: number, worktree?: true, readOnly?, overrideWriterGuard? } - concurrent execution (worktree: isolate each task in a git worktree)
 • For cache-friendly PARALLEL batches, prefer one agent and one model across children (use the top-level model default). Keep shared contextFiles lists identical and ordered; sibling system prompts are batch-stable by default, with per-child directives in user messages.
 • Optional context: { context: "fresh" | "fork" } (explicit value overrides every child; when omitted, each requested agent uses its own defaultContext, otherwise "fresh"; inspect agent defaults via { action: "list" })
 • Fork thinking: model strings accept a thinking suffix (provider/model:off|minimal|low|medium|high|xhigh|max). Forking over a parent transcript that carries signed Anthropic thinking blocks forces thinking off only when a child's effective primary or fallback model resolves to the Anthropic provider or anthropic-messages API; unresolved models are treated conservatively. The result notes affected children, including on failures. Use fresh context when an Anthropic child needs thinking.
@@ -90,7 +90,7 @@ export const COMPACT_SUBAGENT_TOOL_DESCRIPTION = `Delegate to subagents, or mana
 
 EXECUTE (omit action):
 • SINGLE {agent,task?}; PARALLEL {tasks:[{agent,task,count?,output?,outputMode?,reads?,progress?}],concurrency?,worktree?}; CHAIN {chain:[{agent,task?},{parallel:[{agent,task,count?}]}]}.
-• Task keys: cwd, skill, model; chain keys: as, collect, expand, outputSchema, phase, label, failFast, contextFiles. Templates: {previous}.
+• Task keys: cwd, skill, model, label; chain keys: as, collect, expand, outputSchema, phase, label, failFast, contextFiles. Templates: {previous}.
 • Cache-friendly PARALLEL: prefer one agent/model across children; top-level model is the default. Keep shared contextFiles identical and ordered. Sibling system prompts are batch-stable; per-child directives go in user messages.
 • Omit model to use this session's model (default-model setting, else agent/parent); name one only for a genuinely different child model.
 • context "fresh"|"fork" overrides defaultContext; model accepts provider/model[:thinking].
