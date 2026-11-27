@@ -75,6 +75,10 @@ export interface LaunchAsyncInput {
 	canDeliverResult?: boolean;
 }
 
+export function isSingleShotPrintMode(argv: readonly string[]): boolean {
+	return argv.some((arg) => arg === "-p" || arg === "--print");
+}
+
 export interface LaunchAsyncDecision {
 	/** Whether the launch takes the async path. */
 	async: boolean;

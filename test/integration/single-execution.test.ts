@@ -13,6 +13,7 @@ import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import process from "node:process";
 import type { MockPi } from "../support/helpers.ts";
 import {
 	createMockPi,
@@ -1927,6 +1928,50 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 		assert.equal(result.isError, undefined);
 		assert.match(result.content[0]?.text ?? "", /agent foreground default finished/);
 		assert.equal(result.details?.asyncId, undefined);
+	});
+
+	it("keeps omitted async inline in print mode even when hasUI is true", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		mockPi.onCall({ output: "print-mode inline result" });
+		const executor = makeExecutor([makeAgent("echo")], {}, true);
+		const originalArgv = process.argv;
+		process.argv = [...originalArgv, "-p"];
+		try {
+			const result = await executor.execute(
+				"print-mode-inline",
+				{ agent: "echo", task: "Task" },
+				new AbortController().signal,
+				undefined,
+				{ ...makeMinimalCtx(tempDir), hasUI: true },
+			);
+
+			assert.equal(result.isError, undefined);
+			assert.match(result.content[0]?.text ?? "", /print-mode inline result/);
+			assert.equal(result.details?.asyncId, undefined);
+		} finally {
+			process.argv = originalArgv;
+		}
+	});
+
+	it("returns an explicit blocking launch inline in print mode", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		mockPi.onCall({ output: "explicit print-mode inline result" });
+		const executor = makeExecutor([makeAgent("echo")], {}, true);
+		const originalArgv = process.argv;
+		process.argv = [...originalArgv, "-p"];
+		try {
+			const result = await executor.execute(
+				"print-mode-blocking",
+				{ agent: "echo", task: "Task", async: false },
+				new AbortController().signal,
+				undefined,
+				{ ...makeMinimalCtx(tempDir), hasUI: true },
+			);
+
+			assert.equal(result.isError, undefined);
+			assert.match(result.content[0]?.text ?? "", /explicit print-mode inline result/);
+			assert.equal(result.details?.asyncId, undefined);
+		} finally {
+			process.argv = originalArgv;
+		}
 	});
 
 	it("lets explicit single-agent launch values override frontmatter defaults", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {

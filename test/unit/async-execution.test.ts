@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
+import process from "node:process";
 import { describe, it } from "node:test";
 import { buildAsyncRunnerSteps, formatAsyncStartedMessage, resolveAsyncRunnerLogPaths } from "../../src/runs/background/async-execution.ts";
 import { resolveChildDeadline, resolveTimeout } from "../../src/runs/shared/timeout.ts";
@@ -65,6 +66,19 @@ describe("async runner execution", () => {
 		assert.match(headless, /call subagent_wait\(\).*results before it ends/i);
 		assert.match(headless, /first finished child by default/i);
 		assert.doesNotMatch(headless, /By default, return control to the user/i);
+	});
+
+	it("warns that detached results cannot reach a single-shot print session", () => {
+		const originalArgv = process.argv;
+		process.argv = [...originalArgv, "-p"];
+		try {
+			const message = formatAsyncStartedMessage("Async: worker [print]", true);
+			assert.match(message, /result cannot be delivered to this single-shot print session before it exits/i);
+			assert.match(message, /run artifacts and status remain on disk/i);
+			assert.doesNotMatch(message, /auto-drains current-session background work/i);
+		} finally {
+			process.argv = originalArgv;
+		}
 	});
 
 	it("places detached runner stdio logs in the async run directory", () => {

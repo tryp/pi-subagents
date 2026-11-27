@@ -2,6 +2,7 @@
  * Async execution logic for subagent tool
  */
 
+import process from "node:process";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -12,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "../../agents/agents.ts";
 import { writePrivateAtomicJson } from "../../shared/atomic-json.ts";
 import { applyThinkingSuffix } from "../shared/pi-args.ts";
+import { isSingleShotPrintMode } from "./async-default-config.ts";
 import { injectOutputPathSystemPrompt, injectSingleOutputInstruction, normalizeSingleOutputOverride, resolveSingleOutputPath, validateFileOnlyOutputMode } from "../shared/single-output.ts";
 import { buildChainInstructions, isDynamicParallelStep, isParallelStep, resolveStepBehavior, suppressProgressForReadOnlyTask, writeInitialProgressFile, type ChainStep, type ResolvedStepBehavior, type SequentialStep, type StepOverrides } from "../../shared/settings.ts";
 import type { RunnerStep } from "../shared/parallel-utils.ts";
@@ -301,7 +303,12 @@ export type AsyncRunnerStepBuildResult =
 	| { error: string };
 
 export function formatAsyncStartedMessage(headline: string, interactive: boolean, receipts?: string[]): string {
-	const guidance = interactive
+	const guidance = isSingleShotPrintMode(process.argv)
+		? [
+			"The async run is detached, and its result cannot be delivered to this single-shot print session before it exits.",
+			"The run artifacts and status remain on disk; use subagent({ action: \"status\", id: \"...\" }) from a later session to retrieve the result.",
+		]
+		: interactive
 		? [
 			"The async run is detached and running in the background.",
 			"You are in an interactive session. By default, return control to the user now; Pi will wake you on completion when the run finishes or needs attention. Do NOT run sleep/polling loops while you wait for it.",

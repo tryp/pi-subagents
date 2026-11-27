@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import process from "node:process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
@@ -36,7 +37,7 @@ import {
 } from "../../shared/settings.ts";
 import { discoverAvailableSkills, normalizeSkillInput } from "../../agents/skills.ts";
 import { buildAsyncRunnerSteps, executeAsyncChain, executeAsyncSingle, formatAsyncStartedMessage, isAsyncAvailable } from "../background/async-execution.ts";
-import { resolveLaunchAsync } from "../background/async-default-config.ts";
+import { isSingleShotPrintMode, resolveLaunchAsync } from "../background/async-default-config.ts";
 import type { ScheduledRunAction } from "../background/scheduled-runs.ts";
 import { enqueueChainAppendRequest, readPendingChainAppendRequests, runnerStepOutputNames } from "../background/chain-append.ts";
 import { ChainOutputValidationError, validateChainOutputBindingsWithContext } from "../shared/chain-outputs.ts";
@@ -4271,7 +4272,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			// A detached result needs a later turn to land in. Interactive and RPC
 			// sessions have one; a single-shot print/json run ends at agent_end with
 			// nowhere to deliver, so an omitted async stays inline there.
-			canDeliverResult: ctx.hasUI === true,
+			canDeliverResult: ctx.hasUI === true && !isSingleShotPrintMode(process.argv),
 		});
 		if (asyncDecision.fallbackToForeground) {
 			console.info(
