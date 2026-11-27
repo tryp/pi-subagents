@@ -20,7 +20,6 @@ import {
 	mergeBuiltinAgentOverride,
 	removeBuiltinAgentOverride,
 	removeBuiltinAgentOverrideFields,
-	getSubagentDefaultModelSource,
 } from "./agents.ts";
 import { serializeAgent } from "./agent-serializer.ts";
 import { mergeAgentsForScope } from "./agent-selection.ts";
@@ -179,10 +178,7 @@ function unknownChainAgents(cwd: string, steps: ChainStepConfig[]): string[] {
 
 function managementModelResolutionOptions(ctx: ManagementContext): ModelResolutionOptions {
 	const scopedModels = ctx.scopedModels;
-	const configuredDefault = getSubagentDefaultModelSource(ctx.cwd)?.model;
-	const defaultModelProvider = configuredDefault?.includes("/") ? configuredDefault.slice(0, configuredDefault.indexOf("/")) : undefined;
 	return {
-		defaultModelProvider,
 		enabledModels: scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 		isAuthenticated: (info) => {
 			const model = ctx.modelRegistry.find(info.provider, info.id);
