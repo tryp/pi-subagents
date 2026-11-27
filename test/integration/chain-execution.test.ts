@@ -538,6 +538,37 @@ describe("chain execution — sequential", { skip: !available ? "pi packages not
 		assert.deepEqual(result.details.results[0].attemptedModels, ["github-copilot/gpt-5-mini"]);
 	});
 
+	it("prefers subagents.defaultModel provider for bare chain step models over the parent provider", async () => {
+		mockPi.onCall({ output: "Step 1 ran" });
+		mockPi.onCall({ output: "Step 2 ran" });
+		fs.mkdirSync(path.join(tempDir, ".pi"), { recursive: true });
+		fs.writeFileSync(path.join(tempDir, ".pi", "settings.json"), JSON.stringify({ subagents: { defaultModel: "openai-codex/gpt-6-luna" } }));
+		const agents = [makeAgent("step1"), makeAgent("step2")];
+
+		const result = await executeChain!(
+			makeChainParams(
+				[{ agent: "step1", task: "Do step 1", model: "gpt-6-luna" }, { agent: "step2" }],
+				agents,
+				{
+					cwd: tempDir,
+					ctx: {
+						...makeMinimalCtx(tempDir),
+						model: { provider: "github-copilot" },
+						modelRegistry: {
+							getAvailable: () => [
+								{ provider: "github-copilot", id: "gpt-6-luna" },
+								{ provider: "openai-codex", id: "gpt-6-luna" },
+							],
+						},
+					},
+				},
+			),
+		);
+
+		assert.ok(!result.isError, `chain should succeed: ${JSON.stringify(result.content)}`);
+		assert.deepEqual(result.details.results[0].attemptedModels, ["openai-codex/gpt-6-luna"]);
+	});
+
 	it("foreground chains inherit the parent session model when no step or agent model is set", async () => {
 		mockPi.onCall({ output: "Step ran" });
 
