@@ -13,7 +13,7 @@ import type { AgentConfig } from "../../src/agents/agents.ts";
 const parentModel = { provider: "zai", id: "glm-5.3-flash" };
 const batchModel = "openai-codex/gpt-6-luna";
 const entryModel = "openai-codex/gpt-6.1-terra";
-const available = [parentModel, { provider: "openai-codex", id: "gpt-6-luna" }, { provider: "openai-codex", id: "gpt-6.1-terra" }];
+const available = [parentModel, { provider: "amazon-bedrock", id: "gpt-6-luna" }, { provider: "openai-codex", id: "gpt-6-luna" }, { provider: "openai-codex", id: "gpt-6.1-terra" }, { provider: "opencode", id: "gpt-6-luna" }, { provider: "opencode-go", id: "gpt-6-luna" }];
 const tasks = [
 	{ agent: "probe", task: "batch-default" },
 	{ agent: "probe", task: "entry-override", model: entryModel },
@@ -27,12 +27,14 @@ describe("invocation model defaults reach spawned children", () => {
 	let mockPi: MockPi;
 	const runIds: string[] = [];
 	let sessionDefaultEvents: Array<Record<string, unknown>> = [];
+	let modelSubstitutionEvents: Array<Record<string, unknown>> = [];
 
 	beforeEach(() => {
 		fs.mkdirSync("tmp", { recursive: true });
 		root = fs.mkdtempSync(path.resolve("tmp/invocation-model-"));
 		mockPi = createMockPi();
 		sessionDefaultEvents = [];
+		modelSubstitutionEvents = [];
 		mockPi.install();
 		mockPi.onCall({ output: "probe complete" });
 	});
@@ -46,7 +48,11 @@ describe("invocation model defaults reach spawned children", () => {
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 
-	async function launch(params: SubagentParamsLike, sessionDefaultModel?: string): Promise<string> {
+	async function launch(params: SubagentParamsLike, sessionDefaultModel?: string, configuredDefaultModel?: string, invocationParentModel = parentModel): Promise<string> {
+		if (configuredDefaultModel) {
+			fs.mkdirSync(path.join(root, ".pi"), { recursive: true });
+			fs.writeFileSync(path.join(root, ".pi", "settings.json"), JSON.stringify({ subagents: { defaultModel: configuredDefaultModel } }));
+		}
 		const agent: AgentConfig = {
 			name: "probe", description: "Model probe", systemPrompt: "Return a short response.",
 			systemPromptMode: "replace", inheritProjectContext: false, inheritSkills: false,
@@ -57,7 +63,10 @@ describe("invocation model defaults reach spawned children", () => {
 		const executor = createSubagentExecutor({
 			pi: {
 				events: createEventBus(), getSessionName: () => undefined,
-				appendEntry: (type: string, data: unknown) => { if (type === "subagent_session_default_model") sessionDefaultEvents.push(data as Record<string, unknown>); },
+				appendEntry: (type: string, data: unknown) => {
+					if (type === "subagent_session_default_model") sessionDefaultEvents.push(data as Record<string, unknown>);
+					if (type === "subagent_model_substitution") modelSubstitutionEvents.push(data as Record<string, unknown>);
+				},
 			} as never,
 			state: { baseCwd: root, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null } as never,
 			config: {}, asyncByDefault: false, tempArtifactsDir: root,
@@ -65,7 +74,10 @@ describe("invocation model defaults reach spawned children", () => {
 			discoverAgents: () => ({ agents: [agent] }), sessionModelDefaults,
 
 		});
-		const ctx = { ...makeMinimalCtx(root), model: parentModel, modelRegistry: { getAvailable: () => available } };
+		const ctx = { ...makeMinimalCtx(root), model: invocationParentModel, modelRegistry: {
+			getAvailable: () => available,
+			find: (provider: string, id: string) => available.find((model) => model.provider === provider && model.id === id),
+		} };
 		const result = await executor.execute("invocation-model", { context: "fresh", artifacts: false, ...params }, new AbortController().signal, undefined, ctx as never);
 		assert.notEqual((result as { isError?: boolean }).isError, true, JSON.stringify(result.content));
 		const output = result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
@@ -93,6 +105,19 @@ describe("invocation model defaults reach spawned children", () => {
 		assert.ok(call, `missing spawned child for ${task}`);
 		assert.equal(call.args[call.args.indexOf("--model") + 1], model, task);
 	}
+
+	it("persists the selected model and provider substitution for a bare single-run request", async () => {
+		await launch({ agent: "probe", task: "substitution-single", model: "gpt-6-luna" }, undefined, "openai-codex/gpt-6-luna", { provider: "opencode", id: "gpt-6-luna" });
+		assertSpawnModel("substitution-single", "openai-codex/gpt-6-luna");
+		assert.deepEqual(modelSubstitutionEvents, [{
+			version: 1,
+			requestedModel: "gpt-6-luna",
+			resolvedModel: "openai-codex/gpt-6-luna",
+			parentProvider: "opencode",
+			defaultModelProvider: "openai-codex",
+			alternatives: ["amazon-bedrock/gpt-6-luna", "opencode/gpt-6-luna", "opencode-go/gpt-6-luna"],
+		}]);
+	});
 
 	for (const async of [false, true]) {
 		for (const shape of ["parallel", "sequential chain", "embedded parallel"] as const) {

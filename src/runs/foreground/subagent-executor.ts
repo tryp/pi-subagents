@@ -3319,6 +3319,19 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			},
 		},
 	);
+	const requestedModel = typeof params.model === "string" ? params.model : undefined;
+	const requestedBase = requestedModel?.split(":", 1)[0];
+	if (requestedModel && !requestedModel.includes("/") && defaultModelProvider && currentProvider
+		&& modelOverride?.startsWith(`${defaultModelProvider}/`) && defaultModelProvider !== currentProvider) {
+		deps.pi.appendEntry("subagent_model_substitution", {
+			version: 1,
+			requestedModel,
+			resolvedModel: modelOverride,
+			parentProvider: currentProvider,
+			defaultModelProvider,
+			alternatives: availableModels.filter((model) => model.id === requestedBase && model.fullId !== modelOverride).map((model) => model.fullId),
+		});
+	}
 	let skillOverride: string[] | false | undefined = normalizeSkillInput(params.skill);
 	const rawOutput = params.output !== undefined ? params.output : agentConfig.output;
 	let effectiveOutput = normalizeSingleOutputOverride(rawOutput, agentConfig.output);
