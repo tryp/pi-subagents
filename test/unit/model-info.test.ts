@@ -30,15 +30,18 @@ describe("model info helpers", () => {
 			onWarning: (message) => warnings.push(message),
 		});
 		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
-		assert.match(warnings[0] ?? "", /from subagents.defaultModel over parent provider 'opencode'/);
+		assert.deepEqual(warnings, ["Resolved bare model 'gpt-6-luna' to openai-codex/gpt-6-luna from subagents.defaultModel over parent provider 'opencode'."]);
 	});
 
-	it("keeps the parent preferred provider when no defaultModel provider is set", () => {
+	it("keeps the parent preferred provider without warning when no defaultModel provider is set", () => {
+		const warnings: string[] = [];
 		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
 			preferredProvider: "opencode",
 			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
 		});
 		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+		assert.deepEqual(warnings, []);
 	});
 
 	it("names the parent-provider fallback when it cannot match the defaultModel provider", () => {
@@ -54,15 +57,14 @@ describe("model info helpers", () => {
 		assert.match(warnings[0] ?? "", /selected opencode\/gpt-6-luna from parent provider 'opencode' over defaultModel provider 'openai-codex' \(no matching model\)/);
 	});
 
-	it("warns when the parent provider resolves an ambiguous bare id without a defaultModel provider", () => {
+	it("silently resolves a bare id with exactly one available provider", () => {
 		const warnings: string[] = [];
-		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
-			preferredProvider: "opencode",
+		const result = resolveScopedModelInfo("gpt-6-luna", [lunaModels[1]!], {
 			isAuthenticated: () => true,
 			onWarning: (message) => warnings.push(message),
 		});
-		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
-		assert.match(warnings[0] ?? "", /from parent provider/);
+		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
+		assert.deepEqual(warnings, []);
 	});
 
 	it("prefers the enabled provider when a bare id exists under four providers", () => {

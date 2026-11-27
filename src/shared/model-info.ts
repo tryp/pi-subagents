@@ -92,17 +92,10 @@ export function resolveScopedModelInfo(
 	if (matches.length > 1 && !preferred) {
 		const alternatives = ordered.filter((entry) => entry.fullId !== chosen.fullId).map((entry) => entry.fullId);
 		options.onWarning?.(`Ambiguous model '${baseModel}'; selected ${chosen.fullId} from ${enabledMatches.length ? "enabled scope" : "authenticated providers"}; alternatives: ${alternatives.join(", " )}.`);
-	} else if (defaultPreferred) {
-		const alternatives = ordered.filter((entry) => entry.fullId !== chosen.fullId).map((entry) => entry.fullId);
-		const label = matches.length > 1 ? "Ambiguous model" : "Resolved bare model";
-		options.onWarning?.(`${label} '${baseModel}'; selected ${chosen.fullId} from subagents.defaultModel${parentPreferred ? ` over parent provider '${parentPreferred.provider}'` : ""}${alternatives.length ? `; alternatives: ${alternatives.join(", " )}` : ""}.`);
-	} else if (parentPreferred) {
-		const alternatives = ordered.filter((entry) => entry.fullId !== chosen.fullId).map((entry) => entry.fullId);
-		const label = matches.length > 1 ? "Ambiguous model" : "Resolved bare model";
-		const defaultNote = options.defaultModelProvider ? ` over defaultModel provider '${options.defaultModelProvider}' (no matching model)` : "";
-		options.onWarning?.(`${label} '${baseModel}'; selected ${chosen.fullId} from parent provider '${parentPreferred.provider}'${defaultNote}${alternatives.length ? `; alternatives: ${alternatives.join(", " )}` : ""}.`);
-	} else if (matches.length === 1) {
-		options.onWarning?.(`Resolved bare model '${baseModel}' to ${chosen.fullId} from authenticated providers.`);
+	} else if (defaultPreferred && parentPreferred && defaultPreferred.fullId !== parentPreferred.fullId) {
+		options.onWarning?.(`Resolved bare model '${baseModel}' to ${chosen.fullId} from subagents.defaultModel over parent provider '${parentPreferred.provider}'.`);
+	} else if (parentPreferred && options.defaultModelProvider && !defaultPreferred) {
+		options.onWarning?.(`Resolved bare model '${baseModel}'; selected ${chosen.fullId} from parent provider '${parentPreferred.provider}' over defaultModel provider '${options.defaultModelProvider}' (no matching model).`);
 	}
 	return { model: chosen, thinkingSuffix };
 }
