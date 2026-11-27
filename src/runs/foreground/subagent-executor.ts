@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, type AgentScope } from "../../agents/agents.ts";
+import { type AgentConfig, type AgentScope, getSubagentDefaultModelSource } from "../../agents/agents.ts";
 import { getArtifactsDir, getProjectChainRunsDir } from "../../shared/artifacts.ts";
 import { ChainClarifyComponent, type ChainClarifyResult } from "./chain-clarify.ts";
 import { splitKnownThinkingSuffix, toModelInfo, type ModelInfo } from "../../shared/model-info.ts";
@@ -3354,6 +3354,7 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 				forked: shouldForkAgent(contextPolicy, agentConfig.name),
 				agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource),
 				resolution: {
+					defaultModelProvider: (() => { const configured = getSubagentDefaultModelSource(effectiveCwd)?.model; return configured?.includes("/") ? configured.slice(0, configured.indexOf("/")) : undefined; })(),
 					enabledModels: (ctx as typeof ctx & { scopedModels?: readonly { model: NonNullable<ReturnType<typeof ctx.modelRegistry.find>> }[] }).scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 					isAuthenticated: (info) => {
 						const registryModel = ctx.modelRegistry.find(info.provider, info.id);
