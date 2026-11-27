@@ -55,6 +55,8 @@ export interface ModelResolutionOptions {
 	enabledModels?: ModelInfo[];
 	isAuthenticated?: (model: ModelInfo) => boolean;
 	preferredProvider?: string;
+	/** Provider from the configured subagents.defaultModel, preferred over the parent provider for bare ids. */
+	defaultModelProvider?: string;
 	onWarning?: (message: string) => void;
 }
 
@@ -82,12 +84,17 @@ export function resolveScopedModelInfo(
 	if (!matches.length) return { thinkingSuffix };
 	if (!enabledMatches.length && !options.isAuthenticated && !options.preferredProvider && matches.length > 1) return { thinkingSuffix };
 
-	const preferred = options.preferredProvider ? matches.find((entry) => entry.provider === options.preferredProvider) : undefined;
+	const defaultPreferred = options.defaultModelProvider ? matches.find((entry) => entry.provider === options.defaultModelProvider) : undefined;
+	const parentPreferred = options.preferredProvider ? matches.find((entry) => entry.provider === options.preferredProvider) : undefined;
+	const preferred = defaultPreferred ?? parentPreferred;
 	const ordered = [...matches].sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
 	const chosen = preferred ?? ordered[0]!;
 	if (matches.length > 1 && !preferred) {
 		const alternatives = ordered.filter((entry) => entry.fullId !== chosen.fullId).map((entry) => entry.fullId);
 		options.onWarning?.(`Ambiguous model '${baseModel}'; selected ${chosen.fullId} from ${enabledMatches.length ? "enabled scope" : "authenticated providers"}; alternatives: ${alternatives.join(", " )}.`);
+	} else if (matches.length > 1 && defaultPreferred) {
+		const alternatives = ordered.filter((entry) => entry.fullId !== chosen.fullId).map((entry) => entry.fullId);
+		options.onWarning?.(`Ambiguous model '${baseModel}'; selected ${chosen.fullId} from subagents.defaultModel; alternatives: ${alternatives.join(", " )}.`);
 	}
 	return { model: chosen, thinkingSuffix };
 }

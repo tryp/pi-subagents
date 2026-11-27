@@ -21,6 +21,26 @@ describe("model info helpers", () => {
 		assert.equal(findModelInfo("openai/gpt-5-mini:high", ambiguousModels, "github-copilot")?.fullId, "openai/gpt-5-mini");
 	});
 
+	it("prefers configured defaultModel provider over the parent provider for a bare id", () => {
+		const warnings: string[] = [];
+		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
+			preferredProvider: "opencode",
+			defaultModelProvider: "openai-codex",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
+		assert.match(warnings[0] ?? "", /from subagents.defaultModel/);
+	});
+
+	it("keeps the parent preferred provider when no defaultModel provider is set", () => {
+		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
+			preferredProvider: "opencode",
+			isAuthenticated: () => true,
+		});
+		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+	});
+
 	it("prefers the enabled provider when a bare id exists under four providers", () => {
 		const models = ["amazon-bedrock", "openai-codex", "opencode", "opencode-go"].map((provider) => ({
 			provider,
