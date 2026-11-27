@@ -4336,6 +4336,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		assert.equal(first.agent, "worker");
 		assert.equal(first.state, "complete");
 		assert.equal(first.result.output, "first child done");
+		assert.equal(first.resolvedModel, first.result.model, "artifact model must match the model reported by the child run");
 		assert.equal(typeof first.durationMs, "number");
 
 		// Release the straggler and confirm the second artifact plus the join.
