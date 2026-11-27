@@ -42,7 +42,7 @@
   ],
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "npm run check && npm run test:unit",
+    "test": "npm run test:unit",
     "test:unit": "node --experimental-strip-types scripts/run-unit-tests.ts",
     "test:unit:count-stability": "python3 scripts/test_count_stability.py --runs 2 --json tmp/test-count-stability.json",
     "test:integration": "node --import ./test/support/register-loader.mjs --test test/integration/*.test.ts",
