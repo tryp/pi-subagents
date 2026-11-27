@@ -4330,12 +4330,13 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const first = JSON.parse(fs.readFileSync(firstArtifact, "utf-8"));
 		assert.equal(first.lifecycleArtifactVersion, undefined);
-		assert.equal(first.stepResultArtifactVersion, 1);
+		assert.equal(first.stepResultArtifactVersion, 2);
 		assert.equal(first.runId, asyncId);
 		assert.equal(first.stepIndex, 0);
 		assert.equal(first.agent, "worker");
 		assert.equal(first.state, "complete");
 		assert.equal(first.result.output, "first child done");
+		assert.equal(first.resolvedModel, first.result.model, "artifact model must match the model reported by the child run");
 		assert.equal(typeof first.durationMs, "number");
 
 		// Release the straggler and confirm the second artifact plus the join.

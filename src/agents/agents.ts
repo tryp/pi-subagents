@@ -784,6 +784,14 @@ function readSubagentSettings(filePath: string | null): SubagentSettings {
 	return { overrides: parsed, defaultModel, disableBuiltins, disableThinking, modelScope };
 }
 
+export function getSubagentDefaultModelSource(cwd: string): AgentModelSourceInfo | undefined {
+	const userSettingsPath = getUserAgentSettingsPath();
+	const projectSettingsPath = getProjectAgentSettingsPath(cwd);
+	const userSettings = readSubagentSettings(userSettingsPath);
+	const projectSettings = readSubagentSettings(projectSettingsPath);
+	return resolveSubagentDefaultModel(userSettings, projectSettings, userSettingsPath, projectSettingsPath);
+}
+
 function resolveSubagentDefaultModel(
 	userSettings: SubagentSettings,
 	projectSettings: SubagentSettings,

@@ -138,6 +138,9 @@ function publishStepResult(input: {
 	endedAt: number;
 	durationMs: number;
 	result: StepResult;
+	requestedModel?: string;
+	resolvedModel?: string;
+	thinking?: string;
 }): string | undefined {
 	const resultPath = writeStepResultArtifact(input);
 	if (!resultPath) return undefined;
@@ -1983,6 +1986,9 @@ async function runSubagent(
 				if (step) {
 					node.status = normalize(step.status);
 					node.error = step.error;
+						node.requestedModel = step.requestedModel ?? step.modelResolution?.requested;
+						node.resolvedModel = step.resolvedModel ?? step.modelResolution?.resolved ?? step.model;
+						node.thinking = step.thinking;
 					node.acceptanceStatus = step.acceptance?.status;
 				node.acceptanceReason = step.acceptanceReason;
 				}
@@ -3190,6 +3196,8 @@ async function runSubagent(
 				if (singleResult.turnBudget) statusPayload.turnBudget = singleResult.turnBudget;
 				if (singleResult.turnBudgetExceeded) statusPayload.turnBudgetExceeded = true;
 				if (singleResult.wrapUpRequested) statusPayload.wrapUpRequested = true;
+				statusPayload.steps[fi].requestedModel = task.modelResolution?.requested ?? task.model;
+				statusPayload.steps[fi].resolvedModel = singleResult.model ?? task.model;
 				statusPayload.steps[fi].model = singleResult.model;
 				statusPayload.steps[fi].thinking = resolveEffectiveThinking(singleResult.model, statusPayload.steps[fi].thinking);
 				statusPayload.steps[fi].attemptedModels = singleResult.attemptedModels;
@@ -3205,6 +3213,9 @@ async function runSubagent(
 				statusPayload.steps[fi].acceptanceReason = acceptanceReasonFor(singleResult.acceptance);
 				statusPayload.steps[fi].watchdog = singleResult.watchdog;
 				applyStepDiagnosis(statusPayload.steps[fi], singleResult);
+				statusPayload.steps[fi]!.requestedModel = task.modelResolution?.requested;
+				statusPayload.steps[fi]!.resolvedModel = singleResult.model ?? task.model;
+				statusPayload.steps[fi]!.thinking = task.thinking;
 				statusPayload.lastUpdate = taskEndTime;
 				writeStatusPayload();
 				appendJsonl(eventsPath, JSON.stringify({
@@ -3228,6 +3239,9 @@ async function runSubagent(
 					endedAt: taskEndTime,
 					durationMs: taskEndTime - taskStartTime,
 					result: normalizedStepResult,
+					requestedModel: task.modelResolution?.requested ?? task.model,
+					resolvedModel: singleResult.model ?? task.model,
+					thinking: task.thinking,
 				});
 				return normalizedStepResult;
 			}, globalSemaphore);
@@ -3533,6 +3547,8 @@ async function runSubagent(
 						if (singleResult.turnBudget) statusPayload.turnBudget = singleResult.turnBudget;
 						if (singleResult.turnBudgetExceeded) statusPayload.turnBudgetExceeded = true;
 						if (singleResult.wrapUpRequested) statusPayload.wrapUpRequested = true;
+						statusPayload.steps[fi].requestedModel = task.modelResolution?.requested ?? task.model;
+						statusPayload.steps[fi].resolvedModel = singleResult.model ?? task.model;
 						statusPayload.steps[fi].model = singleResult.model;
 						statusPayload.steps[fi].thinking = resolveEffectiveThinking(singleResult.model, statusPayload.steps[fi].thinking);
 						statusPayload.steps[fi].attemptedModels = singleResult.attemptedModels;
@@ -3585,6 +3601,9 @@ async function runSubagent(
 							endedAt: taskEndTime,
 							durationMs: taskDuration,
 							result: normalizedStepResult,
+							requestedModel: task.modelResolution?.requested ?? task.model,
+							resolvedModel: singleResult.model ?? task.model,
+							thinking: task.thinking,
 						});
 						return normalizedStepResult;
 					},
@@ -3883,6 +3902,8 @@ async function runSubagent(
 			if (singleResult.turnBudget) statusPayload.turnBudget = singleResult.turnBudget;
 			if (singleResult.turnBudgetExceeded) statusPayload.turnBudgetExceeded = true;
 			if (singleResult.wrapUpRequested) statusPayload.wrapUpRequested = true;
+			statusPayload.steps[flatIndex].requestedModel = seqStep.modelResolution?.requested ?? seqStep.model;
+			statusPayload.steps[flatIndex].resolvedModel = singleResult.model ?? seqStep.model;
 			statusPayload.steps[flatIndex].model = singleResult.model;
 			statusPayload.steps[flatIndex].thinking = resolveEffectiveThinking(singleResult.model, statusPayload.steps[flatIndex].thinking);
 			statusPayload.steps[flatIndex].attemptedModels = singleResult.attemptedModels;
@@ -3928,6 +3949,9 @@ async function runSubagent(
 				endedAt: stepEndTime,
 				durationMs: stepEndTime - stepStartTime,
 				result: seqStepResult,
+				requestedModel: seqStep.modelResolution?.requested ?? seqStep.model,
+				resolvedModel: singleResult.model ?? seqStep.model,
+				thinking: seqStep.thinking,
 			});
 			if (singleResult.completionGuardTriggered) {
 				const event = buildControlEvent({

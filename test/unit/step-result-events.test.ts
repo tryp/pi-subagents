@@ -32,7 +32,7 @@ function fixture() {
 
 const stepLine = (stepIndex: number, overrides: Record<string, unknown> = {}) => ({
 	type: "subagent.step.result.completed",
-	stepResultArtifactVersion: 1,
+	stepResultArtifactVersion: 2,
 	ts: 1_700_000_000_000 + stepIndex,
 	runId: "run-a",
 	stepIndex,

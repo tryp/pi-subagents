@@ -22,7 +22,7 @@ function write(
 	asyncDir: string,
 	stepIndex: number,
 	output: string,
-	options: { state?: "complete" | "failed" | "paused" | "stopped"; runId?: string } = {},
+	options: { state?: "complete" | "failed" | "paused" | "stopped"; runId?: string; requestedModel?: string; resolvedModel?: string; thinking?: string } = {},
 ): string | undefined {
 	const state = options.state ?? "complete";
 	return writeStepResultArtifact<Payload>({
@@ -35,6 +35,9 @@ function write(
 		endedAt: 2000,
 		durationMs: 1000,
 		result: { agent: "scout", output, success: state === "complete" },
+		requestedModel: options.requestedModel,
+		resolvedModel: options.resolvedModel,
+		thinking: options.thinking,
 	});
 }
 
@@ -42,7 +45,8 @@ describe("step result artifacts", () => {
 	it("writes one artifact per child and reads them back in index order", () => {
 		const root = fixture();
 		try {
-			write(root, 1, "BETA");
+			const modelGivenToChild = "openai-codex/gpt-6-luna";
+			write(root, 1, "BETA", { requestedModel: "gpt-6-luna", resolvedModel: modelGivenToChild, thinking: "high" });
 			write(root, 0, "ALPHA");
 
 			const artifacts = listStepResultArtifacts<Payload>(root);
@@ -52,6 +56,10 @@ describe("step result artifacts", () => {
 			assert.equal(artifacts[0]?.runId, "run-a");
 			assert.equal(artifacts[0]?.agent, "scout");
 			assert.equal(artifacts[0]?.durationMs, 1000);
+			assert.equal(artifacts[1]?.requestedModel, "gpt-6-luna");
+			assert.notEqual(artifacts[1]?.requestedModel, artifacts[1]?.resolvedModel);
+			assert.equal(artifacts[1]?.resolvedModel, modelGivenToChild);
+			assert.equal(artifacts[1]?.thinking, "high");
 			assert.equal(stepResultArtifactPath(root, 0), path.join(root, "step-results", "step-0.json"));
 			assert.equal(readStepResultArtifact<Payload>(root, 1)?.result.output, "BETA");
 			assert.equal(readStepResultArtifact<Payload>(root, 2), undefined);
@@ -92,6 +100,22 @@ describe("step result artifacts", () => {
 			const artifacts = listStepResultArtifacts<Payload>(root);
 			assert.equal(artifacts.length, 1);
 			assert.equal(artifacts[0]?.result.output, "second");
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("continues to read version 1 artifacts without model identity fields", () => {
+		const root = fixture();
+		try {
+			write(root, 0, "OLD");
+			const file = stepResultArtifactPath(root, 0);
+			const artifact = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+			artifact.stepResultArtifactVersion = 1;
+			fs.writeFileSync(file, JSON.stringify(artifact), "utf-8");
+			const read = readStepResultArtifact<Payload>(root, 0);
+			assert.equal(read?.stepResultArtifactVersion, 1);
+			assert.equal(read?.result.output, "OLD");
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}

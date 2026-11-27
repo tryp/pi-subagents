@@ -21,6 +21,52 @@ describe("model info helpers", () => {
 		assert.equal(findModelInfo("openai/gpt-5-mini:high", ambiguousModels, "github-copilot")?.fullId, "openai/gpt-5-mini");
 	});
 
+	it("prefers configured defaultModel provider over the parent provider for a bare id", () => {
+		const warnings: string[] = [];
+		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
+			preferredProvider: "opencode",
+			defaultModelProvider: "openai-codex",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
+		assert.deepEqual(warnings, ["Resolved bare model 'gpt-6-luna' to openai-codex/gpt-6-luna from subagents.defaultModel over parent provider 'opencode'."]);
+	});
+
+	it("keeps the parent preferred provider without warning when no defaultModel provider is set", () => {
+		const warnings: string[] = [];
+		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
+			preferredProvider: "opencode",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+		assert.deepEqual(warnings, []);
+	});
+
+	it("names the parent-provider fallback when it cannot match the defaultModel provider", () => {
+		const warnings: string[] = [];
+		const models = lunaModels.filter((entry) => entry.provider !== "openai-codex");
+		const result = resolveScopedModelInfo("gpt-6-luna", models, {
+			preferredProvider: "opencode",
+			defaultModelProvider: "openai-codex",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+		assert.match(warnings[0] ?? "", /selected opencode\/gpt-6-luna from parent provider 'opencode' over defaultModel provider 'openai-codex' \(no matching model\)/);
+	});
+
+	it("silently resolves a bare id with exactly one available provider", () => {
+		const warnings: string[] = [];
+		const result = resolveScopedModelInfo("gpt-6-luna", [lunaModels[1]!], {
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
+		assert.deepEqual(warnings, []);
+	});
+
 	it("prefers the enabled provider when a bare id exists under four providers", () => {
 		const models = ["amazon-bedrock", "openai-codex", "opencode", "opencode-go"].map((provider) => ({
 			provider,

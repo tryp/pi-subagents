@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type AgentConfig, type AgentScope } from "../../agents/agents.ts";
+import { type AgentConfig, type AgentScope, getSubagentDefaultModelSource } from "../../agents/agents.ts";
 import { getArtifactsDir, getProjectChainRunsDir } from "../../shared/artifacts.ts";
 import { ChainClarifyComponent, type ChainClarifyResult } from "./chain-clarify.ts";
 import { splitKnownThinkingSuffix, toModelInfo, type ModelInfo } from "../../shared/model-info.ts";
@@ -3294,6 +3294,9 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 
 	const currentProvider = ctx.model?.provider;
 	const availableModels: ModelInfo[] = ctx.modelRegistry.getAvailable().map(toModelInfo);
+	const configuredDefaultModel = getSubagentDefaultModelSource(effectiveCwd)?.model;
+	const defaultModelProvider = configuredDefaultModel?.includes("/") ? configuredDefaultModel.slice(0, configuredDefaultModel.indexOf("/")) : undefined;
+	const modelResolutionWarnings: string[] = [];
 	let task = params.task ?? "";
 	let modelOverride: string | undefined = resolveEffectiveSubagentModel(
 		params.model as string | undefined,
@@ -3306,6 +3309,8 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			forked: shouldForkAgent(contextPolicy, agentConfig.name),
 			agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource),
 			resolution: {
+				defaultModelProvider,
+				onWarning: (message) => { modelResolutionWarnings.push(message); console.warn(`[pi-subagents] ${message}`); },
 				enabledModels: (ctx as typeof ctx & { scopedModels?: readonly { model: NonNullable<ReturnType<typeof ctx.modelRegistry.find>> }[] }).scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 				isAuthenticated: (info) => {
 					const registryModel = ctx.modelRegistry.find(info.provider, info.id);
@@ -3314,6 +3319,19 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			},
 		},
 	);
+	const requestedModel = typeof params.model === "string" ? params.model : undefined;
+	const requestedBase = requestedModel?.split(":", 1)[0];
+	if (requestedModel && !requestedModel.includes("/") && defaultModelProvider && currentProvider
+		&& modelOverride?.startsWith(`${defaultModelProvider}/`) && defaultModelProvider !== currentProvider) {
+		deps.pi.appendEntry("subagent_model_substitution", {
+			version: 1,
+			requestedModel,
+			resolvedModel: modelOverride,
+			parentProvider: currentProvider,
+			defaultModelProvider,
+			alternatives: availableModels.filter((model) => model.id === requestedBase && model.fullId !== modelOverride).map((model) => model.fullId),
+		});
+	}
 	let skillOverride: string[] | false | undefined = normalizeSkillInput(params.skill);
 	const rawOutput = params.output !== undefined ? params.output : agentConfig.output;
 	let effectiveOutput = normalizeSingleOutputOverride(rawOutput, agentConfig.output);
@@ -3354,6 +3372,8 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 				forked: shouldForkAgent(contextPolicy, agentConfig.name),
 				agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource),
 				resolution: {
+					defaultModelProvider,
+					onWarning: (message) => { modelResolutionWarnings.push(message); console.warn(`[pi-subagents] ${message}`); },
 					enabledModels: (ctx as typeof ctx & { scopedModels?: readonly { model: NonNullable<ReturnType<typeof ctx.modelRegistry.find>> }[] }).scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 					isAuthenticated: (info) => {
 						const registryModel = ctx.modelRegistry.find(info.provider, info.id);
@@ -3363,6 +3383,11 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			});
 		if (override?.output !== undefined) effectiveOutput = normalizeSingleOutputOverride(override.output, agentConfig.output);
 		if (override?.skills !== undefined) skillOverride = override.skills;
+
+		if (modelResolutionWarnings.length > 0) {
+			task = `${modelResolutionWarnings.map((warning) => `Warning: ${warning}`).join("\n")}\n\n${task}`;
+			modelResolutionWarnings.length = 0;
+		}
 
 		if (result.runInBackground) {
 			if (!isAsyncAvailable()) {
@@ -3425,6 +3450,9 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 		}
 	}
 
+	if (modelResolutionWarnings.length > 0) {
+		task = `${modelResolutionWarnings.map((warning) => `Warning: ${warning}`).join("\n")}\n\n${task}`;
+	}
 	if (shouldForkAgent(contextPolicy, params.agent!)) {
 		task = wrapForkTask(task);
 	}
