@@ -60,6 +60,9 @@ export interface WorkflowGraphNode {
 	structured?: boolean;
 	acceptanceStatus?: AcceptanceLedgerStatus;
 	acceptanceReason?: string;
+	requestedModel?: string;
+	resolvedModel?: string;
+	thinking?: string;
 	error?: string;
 }
 
@@ -1008,6 +1011,8 @@ export interface AsyncStatus {
 		skills?: string[];
 		model?: string;
 		thinking?: string;
+		requestedModel?: string;
+		resolvedModel?: string;
 		/**
 		 * Where `model` came from, recorded at launch so a later investigation can read
 		 * why a child ran the model it did without opening its events.jsonl.

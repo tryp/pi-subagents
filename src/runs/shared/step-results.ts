@@ -10,7 +10,7 @@ import { writeAtomicJson } from "../../shared/atomic-json.ts";
  * (SUBAGENT_LIFECYCLE_ARTIFACT_VERSION) so a future generic version check
  * cannot conflate a step artifact with a run artifact.
  */
-export const STEP_RESULT_ARTIFACT_VERSION = 1;
+export const STEP_RESULT_ARTIFACT_VERSION = 2;
 
 export const STEP_RESULTS_DIR_NAME = "step-results";
 
@@ -76,6 +76,9 @@ export interface StepResultArtifact<P = Record<string, unknown>> {
 	endedAt: number;
 	durationMs: number;
 	result: P;
+	requestedModel?: string;
+	resolvedModel?: string;
+	thinking?: string;
 }
 
 /** The subset of a child result that parent-side presentation relies on. */
@@ -142,6 +145,9 @@ export function writeStepResultArtifact<P extends { success: boolean }>(input: {
 	endedAt: number;
 	durationMs: number;
 	result: P;
+	requestedModel?: string;
+	resolvedModel?: string;
+	thinking?: string;
 }): string | undefined {
 	const filePath = stepResultArtifactPath(input.asyncDir, input.stepIndex);
 	try {
@@ -157,6 +163,9 @@ export function writeStepResultArtifact<P extends { success: boolean }>(input: {
 			// `success` is derived here rather than copied so the artifact agrees
 			// with the same child's entry in the whole-run result.json, where the
 			// join computes it from the normalized outcome.
+			...(input.requestedModel !== undefined ? { requestedModel: input.requestedModel } : {}),
+			...(input.resolvedModel !== undefined ? { resolvedModel: input.resolvedModel } : {}),
+			...(input.thinking !== undefined ? { thinking: input.thinking } : {}),
 			result: { ...input.result, success: input.state === "complete" },
 		});
 		return filePath;
@@ -192,7 +201,7 @@ function isStepResultState(value: unknown): value is StepResultState {
  */
 function validateArtifact(value: unknown, fileStepIndex: number, expectedRunId: string | undefined): string | undefined {
 	if (!isRecord(value)) return "not a JSON object";
-	if (value.stepResultArtifactVersion !== STEP_RESULT_ARTIFACT_VERSION) {
+	if (value.stepResultArtifactVersion !== 1 && value.stepResultArtifactVersion !== STEP_RESULT_ARTIFACT_VERSION) {
 		return `unsupported stepResultArtifactVersion ${String(value.stepResultArtifactVersion)}`;
 	}
 	if (value.stepIndex !== fileStepIndex) return `stepIndex ${String(value.stepIndex)} does not match file name`;

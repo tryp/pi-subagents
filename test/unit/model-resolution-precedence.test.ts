@@ -50,6 +50,23 @@ const ctx = {
 };
 
 describe("effective subagent model precedence", () => {
+	it("resolves a single-run bare task model through configured default provider before the parent", () => {
+		const availableModels = ["opencode", "openai-codex"].map((provider) => ({
+			provider,
+			id: "gpt-6-luna",
+			fullId: `${provider}/gpt-6-luna`,
+		}));
+		const resolved = resolveEffectiveSubagentModel(
+			"gpt-6-luna",
+			undefined,
+			parentModel,
+			availableModels,
+			"opencode",
+			{ resolution: { defaultModelProvider: "openai-codex", isAuthenticated: () => true } },
+		);
+		assert.equal(resolved, "openai-codex/gpt-6-luna");
+	});
+
 	it("row 1: a caller-supplied model wins over a declared one on a fork", () => {
 		const resolution = resolveEffectiveSubagentModelWithSource(
 			"openai-codex/gpt-6-luna",

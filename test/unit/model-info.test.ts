@@ -30,7 +30,7 @@ describe("model info helpers", () => {
 			onWarning: (message) => warnings.push(message),
 		});
 		assert.equal(result.model?.fullId, "openai-codex/gpt-6-luna");
-		assert.match(warnings[0] ?? "", /from subagents.defaultModel/);
+		assert.match(warnings[0] ?? "", /from subagents.defaultModel over parent provider 'opencode'/);
 	});
 
 	it("keeps the parent preferred provider when no defaultModel provider is set", () => {
@@ -39,6 +39,30 @@ describe("model info helpers", () => {
 			isAuthenticated: () => true,
 		});
 		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+	});
+
+	it("names the parent-provider fallback when it cannot match the defaultModel provider", () => {
+		const warnings: string[] = [];
+		const models = lunaModels.filter((entry) => entry.provider !== "openai-codex");
+		const result = resolveScopedModelInfo("gpt-6-luna", models, {
+			preferredProvider: "opencode",
+			defaultModelProvider: "openai-codex",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+		assert.match(warnings[0] ?? "", /selected opencode\/gpt-6-luna from parent provider 'opencode' over defaultModel provider 'openai-codex' \(no matching model\)/);
+	});
+
+	it("warns when the parent provider resolves an ambiguous bare id without a defaultModel provider", () => {
+		const warnings: string[] = [];
+		const result = resolveScopedModelInfo("gpt-6-luna", lunaModels, {
+			preferredProvider: "opencode",
+			isAuthenticated: () => true,
+			onWarning: (message) => warnings.push(message),
+		});
+		assert.equal(result.model?.fullId, "opencode/gpt-6-luna");
+		assert.match(warnings[0] ?? "", /from parent provider/);
 	});
 
 	it("prefers the enabled provider when a bare id exists under four providers", () => {

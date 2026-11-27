@@ -4330,7 +4330,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const first = JSON.parse(fs.readFileSync(firstArtifact, "utf-8"));
 		assert.equal(first.lifecycleArtifactVersion, undefined);
-		assert.equal(first.stepResultArtifactVersion, 1);
+		assert.equal(first.stepResultArtifactVersion, 2);
 		assert.equal(first.runId, asyncId);
 		assert.equal(first.stepIndex, 0);
 		assert.equal(first.agent, "worker");

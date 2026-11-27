@@ -3294,6 +3294,9 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 
 	const currentProvider = ctx.model?.provider;
 	const availableModels: ModelInfo[] = ctx.modelRegistry.getAvailable().map(toModelInfo);
+	const configuredDefaultModel = getSubagentDefaultModelSource(effectiveCwd)?.model;
+	const defaultModelProvider = configuredDefaultModel?.includes("/") ? configuredDefaultModel.slice(0, configuredDefaultModel.indexOf("/")) : undefined;
+	const modelResolutionWarnings: string[] = [];
 	let task = params.task ?? "";
 	let modelOverride: string | undefined = resolveEffectiveSubagentModel(
 		params.model as string | undefined,
@@ -3306,6 +3309,8 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			forked: shouldForkAgent(contextPolicy, agentConfig.name),
 			agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource),
 			resolution: {
+				defaultModelProvider,
+				onWarning: (message) => { modelResolutionWarnings.push(message); console.warn(`[pi-subagents] ${message}`); },
 				enabledModels: (ctx as typeof ctx & { scopedModels?: readonly { model: NonNullable<ReturnType<typeof ctx.modelRegistry.find>> }[] }).scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 				isAuthenticated: (info) => {
 					const registryModel = ctx.modelRegistry.find(info.provider, info.id);
@@ -3354,7 +3359,8 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 				forked: shouldForkAgent(contextPolicy, agentConfig.name),
 				agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource),
 				resolution: {
-					defaultModelProvider: (() => { const configured = getSubagentDefaultModelSource(effectiveCwd)?.model; return configured?.includes("/") ? configured.slice(0, configured.indexOf("/")) : undefined; })(),
+					defaultModelProvider,
+					onWarning: (message) => { modelResolutionWarnings.push(message); console.warn(`[pi-subagents] ${message}`); },
 					enabledModels: (ctx as typeof ctx & { scopedModels?: readonly { model: NonNullable<ReturnType<typeof ctx.modelRegistry.find>> }[] }).scopedModels?.map((scoped) => toModelInfo(scoped.model)),
 					isAuthenticated: (info) => {
 						const registryModel = ctx.modelRegistry.find(info.provider, info.id);
@@ -3364,6 +3370,11 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			});
 		if (override?.output !== undefined) effectiveOutput = normalizeSingleOutputOverride(override.output, agentConfig.output);
 		if (override?.skills !== undefined) skillOverride = override.skills;
+
+		if (modelResolutionWarnings.length > 0) {
+			task = `${modelResolutionWarnings.map((warning) => `Warning: ${warning}`).join("\n")}\n\n${task}`;
+			modelResolutionWarnings.length = 0;
+		}
 
 		if (result.runInBackground) {
 			if (!isAsyncAvailable()) {
@@ -3426,6 +3437,9 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 		}
 	}
 
+	if (modelResolutionWarnings.length > 0) {
+		task = `${modelResolutionWarnings.map((warning) => `Warning: ${warning}`).join("\n")}\n\n${task}`;
+	}
 	if (shouldForkAgent(contextPolicy, params.agent!)) {
 		task = wrapForkTask(task);
 	}
