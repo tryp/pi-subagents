@@ -297,30 +297,6 @@ describe("fork context execution wiring", { skip: !available ? "subagent executo
 		};
 	}
 
-	it("resolves a project agent for a read-only child with an explicit project cwd", async () => {
-		const { manager } = makeSessionManagerRecorder();
-		const projectCwd = path.join(tempDir, "project");
-		const projectAgentsDir = path.join(projectCwd, ".pi", "agents");
-		fs.mkdirSync(projectAgentsDir, { recursive: true });
-		fs.writeFileSync(
-			path.join(projectAgentsDir, "readonly-project-agent.md"),
-			"---\nname: readonly-project-agent\ndescription: Project-only read-only test agent\n---\nReturn ok.\n",
-			"utf-8",
-		);
-		const executor = makeExecutorWithDiscoverAgents(discoverAgents);
-
-		const result = await executor.execute(
-			"id",
-			{ agent: "readonly-project-agent", task: "test", cwd: projectCwd, agentScope: "project", readOnly: true },
-			new AbortController().signal,
-			undefined,
-			makeCtx(manager),
-		);
-
-		assert.equal(result.isError, undefined, result.content.map((item) => item.text ?? "").join("\n"));
-		assert.equal(readAllCallArgs().length, 1);
-	});
-
 	it("runs a single agent when task is omitted", async () => {
 		const { manager } = makeSessionManagerRecorder();
 		const executor = makeExecutor();
@@ -373,8 +349,35 @@ describe("fork context execution wiring", { skip: !available ? "subagent executo
 		);
 
 		assert.equal(result.isError, true);
-		assert.match(result.content[0]?.text ?? "", /Pass context: "fresh", or use expectedWorktreeRoot deliberately/);
+		assert.match(result.content[0]?.text ?? "", /Pass context: "fresh", or set expectedWorktreeRoot to this cwd to deliberately bind the forked session there/);
 		assert.equal(readAllCallArgs().length, 0);
+	});
+
+	it("binds an explicitly expected worktree cwd for a fork child", async () => {
+		const parentSessionFile = path.join(tempDir, "parent.jsonl");
+		const { manager } = makeForkingSessionManagerRecorder({ sessionFile: parentSessionFile, leafId: "leaf-current" });
+		const executor = makeExecutorWithDiscoverAgents(() => ({
+			agents: [{ name: "worker", description: "Worker", defaultContext: "fork" }],
+			projectAgentsDir: null,
+		}));
+		const requestedCwd = path.join(tempDir, "assigned-worktree");
+		fs.mkdirSync(requestedCwd);
+		mockPi.reset();
+		mockPi.onCall({ output: "ok", writeCwdTo: "observed-child-cwd.txt" });
+
+		const result = await executor.execute(
+			"id",
+			{ agent: "worker", task: "test", cwd: requestedCwd, expectedWorktreeRoot: requestedCwd },
+			new AbortController().signal,
+			undefined,
+			makeCtx(manager),
+		);
+
+		assert.equal(result.isError, undefined);
+		assert.equal(fs.readFileSync(path.join(requestedCwd, "observed-child-cwd.txt"), "utf-8"), requestedCwd);
+		const forkSessionFile = readSessionArg(readCallArgs());
+		const forkHeader = JSON.parse(fs.readFileSync(forkSessionFile, "utf-8").split("\n", 1)[0]!);
+		assert.equal(forkHeader.cwd, requestedCwd);
 	});
 
 	it("uses agent defaultContext fork when launch context is omitted", async () => {

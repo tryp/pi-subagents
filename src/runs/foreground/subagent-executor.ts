@@ -4122,10 +4122,13 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		if (turnBudget.error) return buildRequestedModeError(effectiveParams, turnBudget.error);
 		const contextPolicy = resolveAgentDefaultContextPolicy(effectiveParams, discoveredAgents);
 		effectiveParams = contextPolicy.params;
-		if (contextPolicy.usesFork && path.resolve(effectiveCwd) !== path.resolve(ctx.cwd)) {
+		const expectedWorktreeRoot = effectiveParams.expectedWorktreeRoot;
+		const expectedWorktreeCwd = typeof expectedWorktreeRoot === "string"
+			&& path.resolve(expectedWorktreeRoot) === path.resolve(effectiveCwd);
+		if (contextPolicy.usesFork && path.resolve(effectiveCwd) !== path.resolve(ctx.cwd) && !expectedWorktreeCwd) {
 			return buildRequestedModeError(
 				effectiveParams,
-				`Fork context cannot launch with cwd '${effectiveCwd}' because the parent session cwd is '${ctx.cwd}'. Pass context: "fresh", or use expectedWorktreeRoot deliberately.`,
+				`Fork context cannot launch with cwd '${effectiveCwd}' because the parent session cwd is '${ctx.cwd}'. Pass context: "fresh", or set expectedWorktreeRoot to this cwd to deliberately bind the forked session there.`,
 			);
 		}
 		const sessionName = resolveIntercomSessionTarget(deps.pi.getSessionName(), ctx.sessionManager.getSessionId());
