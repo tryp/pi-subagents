@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AgentConfig } from "../../agents/agents.ts";
+import { getSubagentDefaultModelSource, type AgentConfig } from "../../agents/agents.ts";
 import { ChainClarifyComponent, type ChainClarifyResult, type BehaviorOverride } from "./chain-clarify.ts";
 import { toModelInfo, type ModelInfo } from "../../shared/model-info.ts";
 import {
@@ -238,6 +238,8 @@ function resolveChainRlimits(input: { stepBudget?: RlimitsConfig; runBudget?: Re
 }
 
 async function runParallelChainTasks(input: ParallelChainRunInput): Promise<SingleResult[]> {
+	const configuredDefaultModel = getSubagentDefaultModelSource(input.cwd ?? ".")?.model;
+	const defaultModelProvider = configuredDefaultModel?.includes("/") ? configuredDefaultModel.slice(0, configuredDefaultModel.indexOf("/")) : undefined;
 	const concurrency = input.step.concurrency ?? MAX_CONCURRENCY;
 	const failFast = input.step.failFast ?? false;
 	let aborted = false;
@@ -249,7 +251,7 @@ async function runParallelChainTasks(input: ParallelChainRunInput): Promise<Sing
 			input.ctx.model,
 			input.availableModels,
 			input.ctx.model?.provider,
-			{ scope: input.modelScope, forked: input.forkedForAgent?.(task.agent) === true, agentModelFromDefault: isDefaultedAgentModel(taskAgentConfig?.modelSource) },
+			{ scope: input.modelScope, forked: input.forkedForAgent?.(task.agent) === true, agentModelFromDefault: isDefaultedAgentModel(taskAgentConfig?.modelSource), resolution: { defaultModelProvider } },
 		);
 	});
 	for (let taskIndex = 0; taskIndex < input.step.parallel.length; taskIndex++) {
@@ -1170,13 +1172,15 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 			stepTask = prefix + stepTask + suffix;
 
 			const explicitStepModel = tuiOverride?.model ?? seqStep.model;
+			const configuredDefaultModel = getSubagentDefaultModelSource(params.cwd ?? ctx.cwd)?.model;
+			const defaultModelProvider = configuredDefaultModel?.includes("/") ? configuredDefaultModel.slice(0, configuredDefaultModel.indexOf("/")) : undefined;
 			const effectiveModel = resolveEffectiveSubagentModel(
 				explicitStepModel,
 				agentConfig.model,
 				ctx.model,
 				availableModels,
 				ctx.model?.provider,
-				{ scope: modelScope, forked: forkedForAgent?.(seqStep.agent) === true, agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource) },
+				{ scope: modelScope, forked: forkedForAgent?.(seqStep.agent) === true, agentModelFromDefault: isDefaultedAgentModel(agentConfig.modelSource), resolution: { defaultModelProvider } },
 			);
 
 			const outputPath = typeof behavior.output === "string"
