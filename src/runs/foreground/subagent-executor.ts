@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
 import * as fs from "node:fs";
@@ -317,11 +318,11 @@ function trustedSessionRootsForStatus(ctx: ExtensionContext, deps: ExecutorDeps)
 }
 
 function spawnBudgetErrorResult(message: string, mode: "single" | "parallel" | "chain"): AgentToolResult<Details> {
-	return {
+	return toolError({
 		content: [{ type: "text", text: message }],
-		isError: true,
+
 		details: { mode, results: [] },
-	};
+	});
 }
 
 function withSpawnBudgetStatus(
@@ -668,11 +669,11 @@ function interruptAsyncRun(
 	if (!target) return null;
 	const status = reconcileAsyncRun(target.asyncDir, { kill }).status;
 	if (!status || status.state !== "running" || typeof status.pid !== "number") {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `No running async run with an interrupt-capable pid was found for '${runId ?? "current"}'.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	try {
 		deliverInterruptRequest({ asyncDir: target.asyncDir, pid: status.pid, kill, source: "interrupt-action" });
@@ -687,11 +688,11 @@ function interruptAsyncRun(
 		};
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to interrupt async run ${target.asyncId}: ${message}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 }
 
@@ -705,18 +706,18 @@ function stopAsyncRun(
 	if (!target) return null;
 	const status = reconcileAsyncRun(target.asyncDir, { kill }).status;
 	if (state.currentSessionId && status?.sessionId !== state.currentSessionId) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Async run '${target.asyncId}' was not found in the active session.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (!status || (status.state !== "running" && status.state !== "queued")) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `No running or queued async run was found for '${runId ?? "current"}'.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	try {
 		deliverStopRequest({ asyncDir: target.asyncDir, pid: typeof status.pid === "number" ? status.pid : undefined, kill, source: "stop-action" });
@@ -731,11 +732,11 @@ function stopAsyncRun(
 		};
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to stop async run ${target.asyncId}: ${message}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 }
 
@@ -757,26 +758,26 @@ function appendStepToAsyncChain(input: {
 }): AgentToolResult<Details> {
 	const targetRunId = input.params.id ?? input.params.runId;
 	if (!targetRunId) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "action='append-step' requires id." }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (!input.params.chain || input.params.chain.length !== 1) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "action='append-step' requires chain with exactly one step." }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const acceptanceErrors = validateExecutionAcceptance(input.params);
 	if (acceptanceErrors.length > 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Cannot append step: ${acceptanceErrors.join(" ")}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	let resolved: ResolvedSubagentRunId | undefined;
@@ -784,52 +785,52 @@ function appendStepToAsyncChain(input: {
 		resolved = resolveSubagentRunId(targetRunId, { state: input.deps.state, nested: nestedResolutionScopeForExecutor(input.deps) });
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return { content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } };
+		return toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } });
 	}
 	if (!resolved) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `No async chain run found for '${targetRunId}'.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (resolved.kind !== "async" || !resolved.location.asyncDir) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Run '${resolved.id}' is not an append-capable async chain run.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	const status = readStatus(resolved.location.asyncDir);
 	if (!status) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `No async run status found for '${resolved.id}'.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (status.mode !== "chain") {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Run '${resolved.id}' is ${status.mode}; only active chain runs accept appended steps.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (status.state !== "running") {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Run '${resolved.id}' is ${status.state}; only running chain runs accept appended steps.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const stillInProgress = (status.steps ?? []).some((step) => step.status === "running" || step.status === "pending") || (status.pendingAppends ?? 0) > 0;
 	if (!stillInProgress) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Run '${resolved.id}' has no running or pending chain steps left; append-step must target an in-progress chain.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	const pendingAppendRequests = readPendingChainAppendRequests(resolved.location.asyncDir);
@@ -845,11 +846,11 @@ function appendStepToAsyncChain(input: {
 		});
 	} catch (error) {
 		if (!(error instanceof ChainOutputValidationError)) throw error;
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Cannot append step to run '${resolved.id}': ${error.message}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	const scope: AgentScope = resolveExecutionAgentScope(input.params.agentScope);
@@ -888,29 +889,29 @@ function appendStepToAsyncChain(input: {
 		validateOutputBindings: false,
 	});
 	if ("error" in built) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: built.error }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const appendedOutputNames = runnerStepOutputNames(built.steps);
 	const duplicateAppendedOutputs = duplicateNames(appendedOutputNames);
 	if (duplicateAppendedOutputs.length > 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Cannot append step to run '${resolved.id}': duplicate output name in appended step: ${duplicateAppendedOutputs.join(", ")}.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const pendingOutputNames = new Set(pendingAppendRequests.flatMap((request) => runnerStepOutputNames(request.steps)));
 	const pendingDuplicateOutputs = appendedOutputNames.filter((name) => pendingOutputNames.has(name));
 	if (pendingDuplicateOutputs.length > 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Cannot append step to run '${resolved.id}': output name already belongs to a pending append: ${pendingDuplicateOutputs.join(", ")}.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	try {
@@ -929,11 +930,11 @@ function appendStepToAsyncChain(input: {
 		};
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to append step to chain run ${resolved.id}: ${message}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 }
 
@@ -1027,7 +1028,7 @@ function directNestedAsyncInterrupt(target: ResolvedSubagentRunId & { kind: "nes
 		return { content: [{ type: "text", text: `Interrupt requested for nested async run ${run.id}.` }], details: { mode: "management", results: [] } };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return { content: [{ type: "text", text: `Failed to interrupt nested async run ${run.id}: ${message}` }], isError: true, details: { mode: "management", results: [] } };
+		return toolError({ content: [{ type: "text", text: `Failed to interrupt nested async run ${run.id}: ${message}` }],  details: { mode: "management", results: [] } });
 	}
 }
 
@@ -1039,16 +1040,16 @@ async function directNestedAsyncSteer(input: { target: ResolvedSubagentRunId & {
 	if (!status || (status.state !== "running" && status.state !== "queued")) return undefined;
 	const steps = status.steps ?? [];
 	if (input.index !== undefined) {
-		if (input.index < 0 || input.index >= steps.length) return { content: [{ type: "text", text: `Nested async run ${run.id} has ${steps.length} children. Index ${input.index} is out of range.` }], isError: true, details: { mode: "management", results: [] } };
+		if (input.index < 0 || input.index >= steps.length) return toolError({ content: [{ type: "text", text: `Nested async run ${run.id} has ${steps.length} children. Index ${input.index} is out of range.` }],  details: { mode: "management", results: [] } });
 		const step = steps[input.index];
-		if (step && step.status !== "running" && step.status !== "pending") return { content: [{ type: "text", text: `Nested async run ${run.id} child ${input.index} is ${step.status} and cannot be steered.` }], isError: true, details: { mode: "management", results: [] } };
+		if (step && step.status !== "running" && step.status !== "pending") return toolError({ content: [{ type: "text", text: `Nested async run ${run.id} child ${input.index} is ${step.status} and cannot be steered.` }],  details: { mode: "management", results: [] } });
 	}
 	const runningIndexes = steps
 		.map((step, index) => step.status === "running" ? index : undefined)
 		.filter((index): index is number => index !== undefined);
 	const effectiveTargetIndex = input.index ?? (status.mode === "single" && runningIndexes.length === 0 && steps[0]?.status === "pending" ? 0 : undefined);
 	const targetIndexes = effectiveTargetIndex !== undefined ? [effectiveTargetIndex] : runningIndexes;
-	if (targetIndexes.length === 0) return { content: [{ type: "text", text: `Nested async run ${run.id} has no running child to steer.` }], isError: true, details: { mode: "management", results: [] } };
+	if (targetIndexes.length === 0) return toolError({ content: [{ type: "text", text: `Nested async run ${run.id} has no running child to steer.` }],  details: { mode: "management", results: [] } });
 	const requestId = randomUUID();
 	try {
 		requestAsyncSteer(asyncDir, {
@@ -1058,7 +1059,7 @@ async function directNestedAsyncSteer(input: { target: ResolvedSubagentRunId & {
 			id: requestId,
 		});
 	} catch (error) {
-		return { content: [{ type: "text", text: `Failed to queue steering for nested async run ${run.id}: ${error instanceof Error ? error.message : String(error)}` }], isError: true, details: { mode: "management", results: [] } };
+		return toolError({ content: [{ type: "text", text: `Failed to queue steering for nested async run ${run.id}: ${error instanceof Error ? error.message : String(error)}` }],  details: { mode: "management", results: [] } });
 	}
 	const targets = targetIndexes.map((index) => ({ index, state: steps[index]?.status === "pending" ? "scheduled" as const : "pending" as const }));
 	if (targets.every((target) => target.state === "scheduled")) {
@@ -1068,34 +1069,41 @@ async function directNestedAsyncSteer(input: { target: ResolvedSubagentRunId & {
 	const waited = await waitForSteeringAction({ asyncDir, sourceRunId: run.id, requestId, timeoutMs: 3_000, signal: input.signal });
 	const result = waited ?? { requestId, state: "pending" as const, sourceRunId: run.id, targets };
 	const stateText = result.state === "delivered" ? "delivered" : result.state === "failed" ? "failed" : result.state === "partial" ? "partial" : "pending";
-	return { content: [{ type: "text", text: `Steering ${stateText} for nested async run ${run.id} (request ${requestId}).` }], ...(result.state === "failed" || result.state === "partial" ? { isError: true } : {}), details: { mode: "management", results: [], steering: result } };
+	const toolResult = { content: [{ type: "text", text: `Steering ${stateText} for nested async run ${run.id} (request ${requestId}).` }], details: { mode: "management" as const, results: [], steering: result } };
+	return result.state === "failed" || result.state === "partial" ? toolError(toolResult) : toolResult;
 }
 
 async function interruptNestedRun(target: ResolvedSubagentRunId & { kind: "nested" }): Promise<AgentToolResult<Details>> {
 	const run = target.match.run;
-	if (run.state === "complete") return { content: [{ type: "text", text: `Nested run ${run.id} is already complete and cannot be interrupted.` }], isError: true, details: { mode: "management", results: [] } };
-	if (run.state === "failed") return { content: [{ type: "text", text: `Nested run ${run.id} has failed and cannot be interrupted.` }], isError: true, details: { mode: "management", results: [] } };
-	if (run.state === "paused") return { content: [{ type: "text", text: `Nested run ${run.id} is already paused.` }], isError: true, details: { mode: "management", results: [] } };
+	if (run.state === "complete") return toolError({ content: [{ type: "text", text: `Nested run ${run.id} is already complete and cannot be interrupted.` }],  details: { mode: "management", results: [] } });
+	if (run.state === "failed") return toolError({ content: [{ type: "text", text: `Nested run ${run.id} has failed and cannot be interrupted.` }],  details: { mode: "management", results: [] } });
+	if (run.state === "paused") return toolError({ content: [{ type: "text", text: `Nested run ${run.id} is already paused.` }],  details: { mode: "management", results: [] } });
 	const result = await sendNestedControlRequest(target, "interrupt");
-	if (result) return { content: [{ type: "text", text: result.message }], isError: result.ok ? undefined : true, details: { mode: "management", results: [] } };
+	if (result) {
+		const toolResult = { content: [{ type: "text", text: result.message }], details: { mode: "management" as const, results: [] } };
+		return result.ok ? toolResult : toolError(toolResult);
+	}
 	const direct = directNestedAsyncInterrupt(target);
 	if (direct) return direct;
-	return { content: [{ type: "text", text: `Nested run ${run.id} owner is not reachable and no safe direct async interrupt fallback is available.` }], isError: true, details: { mode: "management", results: [] } };
+	return toolError({ content: [{ type: "text", text: `Nested run ${run.id} owner is not reachable and no safe direct async interrupt fallback is available.` }],  details: { mode: "management", results: [] } });
 }
 
 async function resumeLiveNestedRun(input: { target: ResolvedSubagentRunId & { kind: "nested" }; message: string }): Promise<AgentToolResult<Details>> {
 	const run = input.target.match.run;
 	const result = await sendNestedControlRequest(input.target, "resume", input.message);
-	if (result) return { content: [{ type: "text", text: result.message }], isError: result.ok ? undefined : true, details: { mode: "management", results: [] } };
-	return { content: [{ type: "text", text: `Nested run ${run.id} appears live but its owner route is not reachable. Wait for completion, then retry action='resume'.` }], isError: true, details: { mode: "management", results: [] } };
+	if (result) {
+		const toolResult = { content: [{ type: "text", text: result.message }], details: { mode: "management" as const, results: [] } };
+		return result.ok ? toolResult : toolError(toolResult);
+	}
+	return toolError({ content: [{ type: "text", text: `Nested run ${run.id} appears live but its owner route is not reachable. Wait for completion, then retry action='resume'.` }],  details: { mode: "management", results: [] } });
 }
 
 async function steerNestedRun(input: { target: ResolvedSubagentRunId & { kind: "nested" }; message: string; index?: number; signal?: AbortSignal }): Promise<AgentToolResult<Details>> {
 	const run = input.target.match.run;
-	if (run.state !== "running" && run.state !== "queued") return { content: [{ type: "text", text: `Nested run ${run.id} is ${run.state} and cannot be steered.` }], isError: true, details: { mode: "management", results: [] } };
+	if (run.state !== "running" && run.state !== "queued") return toolError({ content: [{ type: "text", text: `Nested run ${run.id} is ${run.state} and cannot be steered.` }],  details: { mode: "management", results: [] } });
 	const direct = await directNestedAsyncSteer(input);
 	if (direct) return direct;
-	return { content: [{ type: "text", text: `Nested run ${run.id} is not a live async Pi child session with a steering inbox. action='steer' cannot target foreground nested runs.` }], isError: true, details: { mode: "management", results: [] } };
+	return toolError({ content: [{ type: "text", text: `Nested run ${run.id} is not a live async Pi child session with a steering inbox. action='steer' cannot target foreground nested runs.` }],  details: { mode: "management", results: [] } });
 }
 
 async function resumeAsyncRun(input: {
@@ -1108,19 +1116,19 @@ async function resumeAsyncRun(input: {
 	const followUp = (input.params.message ?? input.params.task ?? "").trim();
 	const attachChain = (input.params.chain?.length ?? 0) > 0 ? input.params.chain as ChainStep[] : undefined;
 	if (!followUp && !attachChain) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "action='resume' requires message." }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const acceptanceErrors = validateExecutionAcceptance(input.params);
 	if (acceptanceErrors.length > 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Cannot resume: ${acceptanceErrors.join(" ")}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	input.deps.state.currentSessionId = resolveCurrentSessionId(input.ctx.sessionManager);
 
@@ -1138,11 +1146,11 @@ async function resumeAsyncRun(input: {
 		}
 		if (resolved?.kind === "nested") {
 			if (attachChain) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: "Attaching a running subagent as a chain root is currently available for top-level async runs only." }],
-					isError: true,
+
 					details: { mode: "management", results: [] },
-				};
+				});
 			}
 			if (resolved.match.run.state === "running" || resolved.match.run.state === "queued") {
 				return resumeLiveNestedRun({ target: resolved, message: followUp });
@@ -1157,11 +1165,11 @@ async function resumeAsyncRun(input: {
 		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return { content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } };
+		return toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } });
 	}
 
 	if (target.kind === "live" && !attachChain) {
-		return {
+		return toolError({
 			content: [{
 				type: "text",
 				text: [
@@ -1169,18 +1177,18 @@ async function resumeAsyncRun(input: {
 					`Send live input with subagent({ action: "steer", id: "${target.runId}", index: ${target.index}, message: "..." }).`,
 				].join("\n"),
 			}],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	const { blocked, depth, maxDepth } = checkSubagentDepth(input.deps.config.maxSubagentDepth);
 	if (blocked) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Nested subagent resume blocked (depth=${depth}, max=${maxDepth}). Complete the follow-up directly instead.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	input.deps.state.currentSessionId = resolveCurrentSessionId(input.ctx.sessionManager);
@@ -1211,27 +1219,27 @@ async function resumeAsyncRun(input: {
 		filePath: recoveryDescriptor.agentFilePath ?? path.join(recoveryDescriptor.cwd, ".pi-subagents-recovery-agent"),
 	} : undefined);
 	if (!agentConfig) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Unknown agent for resume: ${target.agent}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	if (attachChain) {
 		if (target.source !== "async") {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "Attaching a running subagent as a chain root is currently available for async runs only." }],
-				isError: true,
+
 				details: { mode: "management", results: [] },
-			};
+			});
 		}
 		if (!isAsyncAvailable()) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "Async mode requires upstream jiti for TypeScript execution but it could not be found. Ensure the pi-subagents package dependencies are installed." }],
-				isError: true,
+
 				details: { mode: "chain", results: [] },
-			};
+			});
 		}
 		const runId = randomUUID().slice(0, 8);
 		const artifactConfig: ArtifactConfig = { ...DEFAULT_ARTIFACT_CONFIG, enabled: input.params.artifacts !== false };
@@ -1484,97 +1492,97 @@ function validateExecutionInput(
 	allowClarifyTaskPrompt: boolean,
 ): AgentToolResult<Details> | null {
 	if (Number(hasChain) + Number(hasTasks) + Number(hasSingle) !== 1) {
-		return {
+		return toolError({
 			content: [
 				{
 					type: "text",
 					text: `Provide exactly one mode. Agents: ${agents.map((a) => a.name).join(", ") || "none"}`,
 				},
 			],
-			isError: true,
+
 			details: { mode: "single" as const, results: [] },
-		};
+		});
 	}
 
 	const acceptanceErrors = validateExecutionAcceptance(params);
 	if (acceptanceErrors.length > 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: acceptanceErrors.join(" ") }],
-			isError: true,
+
 			details: { mode: getRequestedModeLabel(params), results: [] },
-		};
+		});
 	}
 
 	if (hasSingle && params.agent && !agents.find((agent) => agent.name === params.agent)) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Unknown agent: ${params.agent}` }],
-			isError: true,
+
 			details: { mode: "single" as const, results: [] },
-		};
+		});
 	}
 
 	if (hasTasks && params.tasks) {
 		for (let i = 0; i < params.tasks.length; i++) {
 			const task = params.tasks[i]!;
 			if (!agents.find((agent) => agent.name === task.agent)) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Unknown agent: ${task.agent} (task ${i + 1})` }],
-					isError: true,
+
 					details: { mode: "parallel" as const, results: [] },
-				};
+				});
 			}
 		}
 	}
 
 	if (hasChain && params.chain) {
 		if (params.chain.length === 0) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "Chain must have at least one step" }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		}
 		const firstStep = params.chain[0] as ChainStep;
 		if (isParallelStep(firstStep)) {
 			const missingTaskIndex = firstStep.parallel.findIndex((t) => !t.task);
 			if (missingTaskIndex !== -1) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: `First parallel step: task ${missingTaskIndex + 1} must have a task (no previous output to reference)` }],
-					isError: true,
+
 					details: { mode: "chain" as const, results: [] },
-				};
+				});
 			}
 		} else if (isDynamicParallelStep(firstStep)) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "First step in chain cannot be dynamic fanout; expand.from requires a prior structured named output" }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		} else if (!(firstStep as SequentialStep).task && !params.task && !allowClarifyTaskPrompt) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "First step in chain must have a task" }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		}
 		for (let i = 0; i < params.chain.length; i++) {
 			const step = params.chain[i] as ChainStep;
 			const stepAgents = getStepAgents(step);
 			for (const agentName of stepAgents) {
 				if (!agents.find((a) => a.name === agentName)) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: `Unknown agent: ${agentName} (step ${i + 1})` }],
-						isError: true,
+
 						details: { mode: "chain" as const, results: [] },
-					};
+					});
 				}
 			}
 			if (isParallelStep(step) && step.parallel.length === 0) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Parallel step ${i + 1} must have at least one task` }],
-					isError: true,
+
 					details: { mode: "chain" as const, results: [] },
-				};
+				});
 			}
 		}
 	}
@@ -1588,11 +1596,11 @@ function validateExecutionChainBindings(params: SubagentParamsLike, dynamicFanou
 		validateChainOutputBindingsWithContext(params.chain as ChainStep[], { maxItems: dynamicFanoutMaxItems });
 	} catch (error) {
 		if (error instanceof ChainOutputValidationError) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: error.message }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		}
 		throw error;
 	}
@@ -1650,11 +1658,11 @@ function shouldForkAgent(contextPolicy: AgentDefaultContextPolicy, agentName: st
 
 function buildRequestedModeError(params: SubagentParamsLike, message: string): AgentToolResult<Details> {
 	return withForkContext(
-		{
+		toolError({
 			content: [{ type: "text", text: message }],
-			isError: true,
+
 			details: { mode: getRequestedModeLabel(params), results: [] },
-		},
+		}),
 		params.context,
 	);
 }
@@ -1836,11 +1844,11 @@ function withForkThinkingNotes(
 function toExecutionErrorResult(params: SubagentParamsLike, error: unknown): AgentToolResult<Details> {
 	const message = error instanceof Error ? error.message : String(error);
 	return withForkContext(
-		{
+		toolError({
 			content: [{ type: "text", text: message }],
-			isError: true,
+
 			details: { mode: getRequestedModeLabel(params), results: [] },
-		},
+		}),
 		params.context,
 	);
 }
@@ -2034,11 +2042,11 @@ function runAsyncPath(data: ExecutionContextData, deps: ExecutorDeps): AgentTool
 	if (hasChain && params.chain) {
 		const chainWorktreeTaskCwdError = buildChainWorktreeTaskCwdError(params.chain as ChainStep[], effectiveCwd);
 		if (chainWorktreeTaskCwdError) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: chainWorktreeTaskCwdError }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		}
 	}
 
@@ -2054,11 +2062,11 @@ function runAsyncPath(data: ExecutionContextData, deps: ExecutorDeps): AgentTool
 	}
 
 	if (!isAsyncAvailable()) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "Async mode requires upstream jiti for TypeScript execution but it could not be found. Ensure the pi-subagents package dependencies are installed." }],
-			isError: true,
+
 			details: { mode: "single" as const, results: [] },
-		};
+		});
 	}
 	const id = randomUUID();
 	const asyncCtx = {
@@ -2198,11 +2206,11 @@ function runAsyncPath(data: ExecutionContextData, deps: ExecutorDeps): AgentTool
 	if (hasSingle) {
 		const a = agents.find((x) => x.name === params.agent);
 		if (!a) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Unknown agent: ${params.agent}` }],
-				isError: true,
+
 				details: { mode: "single" as const, results: [] },
-			};
+			});
 		}
 		const rawOutput = params.output !== undefined ? params.output : a.output;
 		const effectiveOutput = normalizeSingleOutputOverride(rawOutput, a.output);
@@ -2377,11 +2385,11 @@ async function runChainPath(data: ExecutionContextData, deps: ExecutorDeps): Pro
 
 	if (chainResult.requestedAsync) {
 		if (!isAsyncAvailable()) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "Background mode requires upstream jiti for TypeScript execution but it could not be found. Ensure the pi-subagents package dependencies are installed." }],
-				isError: true,
+
 				details: { mode: "chain" as const, results: [] },
-			};
+			});
 		}
 		const id = randomUUID();
 		const asyncCtx = {
@@ -2520,9 +2528,9 @@ interface ForegroundParallelRunInput {
 function buildParallelModeError(message: string, conflict?: Details["cwdWriterConflict"]): AgentToolResult<Details> {
 	const worktreeRootMismatch = message.includes("Blocked before implementation: root mismatch");
 	const worktreePreflightFailure = message.startsWith("Worktree preflight failed for repo ");
-	return {
+	return toolError({
 		content: [{ type: "text", text: message }],
-		isError: true,
+
 		details: {
 			mode: "parallel" as const,
 			results: [],
@@ -2530,7 +2538,7 @@ function buildParallelModeError(message: string, conflict?: Details["cwdWriterCo
 			...(worktreePreflightFailure ? { failureKind: "worktree_preflight_failure" as const, retryable: false } : {}),
 				...(conflict ? { cwdWriterConflict: conflict } : {}),
 		},
-	};
+	});
 }
 
 function createParallelWorktreeSetup(
@@ -2745,7 +2753,7 @@ async function runForegroundParallelTasks(input: ForegroundParallelRunInput): Pr
 }
 
 function formatAsyncStartError(mode: SubagentRunMode, message: string, conflict?: Details["cwdWriterConflict"]): AgentToolResult<Details> {
-	return { content: [{ type: "text", text: message }], isError: true, details: { mode, results: [], ...(conflict ? { cwdWriterConflict: conflict } : {}) } } as AgentToolResult<Details>;
+	return toolError({ content: [{ type: "text", text: message }],  details: { mode, results: [], ...(conflict ? { cwdWriterConflict: conflict } : {}) } }) as AgentToolResult<Details>;
 }
 
 function liveCwdClaimRunIds(state: SubagentState): Set<string> {
@@ -2863,21 +2871,21 @@ async function runParallelPath(data: ExecutionContextData, deps: ExecutorDeps): 
 	const parallelConcurrency = resolveTopLevelParallelConcurrency(params.concurrency, deps.config.parallel?.concurrency);
 
 	if (tasks.length > maxParallelTasks)
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Max ${maxParallelTasks} tasks` }],
-			isError: true,
+
 			details: { mode: "parallel" as const, results: [] },
-		};
+		});
 
 	const agentConfigs: AgentConfig[] = [];
 	for (const t of tasks) {
 		const config = agents.find((a) => a.name === t.agent);
 		if (!config) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Unknown agent: ${t.agent}` }],
-				isError: true,
+
 				details: { mode: "parallel" as const, results: [] },
-			};
+			});
 		}
 		agentConfigs.push(config);
 	}
@@ -2974,11 +2982,11 @@ async function runParallelPath(data: ExecutionContextData, deps: ExecutorDeps): 
 
 		if (result.runInBackground) {
 			if (!isAsyncAvailable()) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: "Background mode requires upstream jiti for TypeScript execution but it could not be found. Ensure the pi-subagents package dependencies are installed." }],
-					isError: true,
+
 					details: { mode: "parallel" as const, results: [] },
-				};
+				});
 			}
 			const id = randomUUID();
 			const claimError = registerAsyncCwdClaims(deps, { runId: id, params, cwd: effectiveCwd, parentCwd: ctx.cwd, parentTools: getParentReadOnlyTools(ctx) });
@@ -3282,11 +3290,11 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 	const allArtifactPaths: ArtifactPaths[] = [];
 	const agentConfig = agents.find((a) => a.name === params.agent);
 	if (!agentConfig) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Unknown agent: ${params.agent}` }],
-			isError: true,
+
 			details: { mode: "single", results: [] },
-		};
+		});
 	}
 	const effectiveToolBudget = resolveEffectiveToolBudget({ runBudget: data.toolBudget, agentBudget: agentConfig.toolBudget, configBudget: data.configToolBudget });
 	if (effectiveToolBudget.error) return toExecutionErrorResult(params, new Error(effectiveToolBudget.error));
@@ -3392,11 +3400,11 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 
 		if (result.runInBackground) {
 			if (!isAsyncAvailable()) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: "Background mode requires upstream jiti for TypeScript execution but it could not be found. Ensure the pi-subagents package dependencies are installed." }],
-					isError: true,
+
 					details: { mode: "single" as const, results: [] },
-				};
+				});
 			}
 			const id = randomUUID();
 			const claimError = registerAsyncCwdClaims(deps, { runId: id, params, cwd: effectiveCwd, parentCwd: ctx.cwd, parentTools: getParentReadOnlyTools(ctx) });
@@ -3461,7 +3469,7 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 	const outputPath = resolveSingleOutputPath(effectiveOutput, ctx.cwd, effectiveCwd, resolveSingleRunOutputBaseDir(deps, artifactsDir, runId));
 	const validationError = validateFileOnlyOutputMode(effectiveOutputMode, outputPath, `Single run (${params.agent})`);
 	if (validationError) {
-		return { content: [{ type: "text", text: validationError }], isError: true, details: { mode: "single", results: [] } };
+		return toolError({ content: [{ type: "text", text: validationError }],  details: { mode: "single", results: [] } });
 	}
 	let effectiveSkills: string[] | undefined;
 	if (skillOverride === false) {
@@ -3623,11 +3631,11 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			...(foregroundControl?.nestedChildren?.length ? { nestedChildren: foregroundControl.nestedChildren } : {}),
 		});
 		if (intercomReceipt) {
-			return {
-				content: [{ type: "text", text: intercomReceipt.text }],
+			const toolResult = {
+				content: [{ type: "text" as const, text: intercomReceipt.text }],
 				details: intercomReceipt.details,
-				...(r.exitCode !== 0 ? { isError: true } : {}),
 			};
+			return r.exitCode !== 0 ? toolError(toolResult) : toolResult;
 		}
 	}
 
@@ -3654,11 +3662,10 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 	}
 
 	if (r.exitCode !== 0)
-		return {
-			content: [{ type: "text", text: formatFailedSingleRunOutput(r, finalizedOutput.displayOutput) }],
+		return toolError({
+			content: [{ type: "text" as const, text: formatFailedSingleRunOutput(r, finalizedOutput.displayOutput) }],
 			details,
-			isError: true,
-		};
+		});
 	return {
 		content: [{ type: "text", text: finalizedOutput.displayOutput || "(no output)" }],
 		details,
@@ -3672,14 +3679,14 @@ function inferExecutionMode(params: SubagentParamsLike): SubagentRunMode {
 }
 
 function duplicateSubagentCallResult(params: SubagentParamsLike): AgentToolResult<Details> {
-	return {
+	return toolError({
 		content: [{
 			type: "text",
 			text: "Rejected: a subagent call is already in progress. Issue exactly ONE subagent call per turn.",
 		}],
-		isError: true,
+
 		details: { mode: inferExecutionMode(params), results: [] },
-	};
+	});
 }
 
 function omitExecutionModeActionAlias(params: SubagentParamsLike): SubagentParamsLike {
@@ -3718,10 +3725,10 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		deps.state.foregroundControls ??= new Map();
 		deps.state.lastForegroundControlId ??= null;
 		if (params.runId && params.id && params.runId !== params.id) {
-			return { content: [{ type: "text", text: "runId and id target different runs; provide one target or matching values." }], isError: true, details: { mode: "management", results: [] } };
+			return toolError({ content: [{ type: "text", text: "runId and id target different runs; provide one target or matching values." }],  details: { mode: "management", results: [] } });
 		}
 		if (params.childIndex !== undefined && params.index !== undefined && params.childIndex !== params.index) {
-			return { content: [{ type: "text", text: "childIndex and index target different children; provide one target or matching values." }], isError: true, details: { mode: "management", results: [] } };
+			return toolError({ content: [{ type: "text", text: "childIndex and index target different children; provide one target or matching values." }],  details: { mode: "management", results: [] } });
 		}
 		const legacyParams = omitExecutionModeActionAlias(params);
 		const requestParams = {
@@ -3734,9 +3741,9 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		const action = paramsWithResolvedCwd.action;
 		if (action) {
 			if (action === "default-model") {
-				if (!deps.sessionModelDefaults) return { content: [{ type: "text", text: "Session model default runtime is unavailable." }], isError: true, details: { mode: "management", results: [] } };
+				if (!deps.sessionModelDefaults) return toolError({ content: [{ type: "text", text: "Session model default runtime is unavailable." }],  details: { mode: "management", results: [] } });
 				if (deps.allowMutatingManagementActions === false) {
-					return { content: [{ type: "text", text: "Action 'default-model' is not available from child-safe subagent fanout mode." }], isError: true, details: { mode: "management", results: [] } };
+					return toolError({ content: [{ type: "text", text: "Action 'default-model' is not available from child-safe subagent fanout mode." }],  details: { mode: "management", results: [] } });
 				}
 				const current = deps.sessionModelDefaults?.get(requestCwd);
 				const supplied = paramsWithResolvedCwd.model?.trim();
@@ -3759,47 +3766,47 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			}
 			if ((WATCHDOG_TOOL_ACTIONS as readonly string[]).includes(action)) {
 				if (deps.allowMutatingManagementActions === false && MUTATING_MANAGEMENT_ACTIONS.has(action)) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: `Action '${action}' is not available from child-safe subagent fanout mode.` }],
-						isError: true,
+
 						details: { mode: "management" as const, results: [] },
-					};
+					});
 				}
 				return handleWatchdogToolAction(action, paramsWithResolvedCwd, ctx, deps.watchdog);
 			}
 			if (action === "grant-spawn-budget") {
 				if (deps.allowMutatingManagementActions === false || !ctx.hasUI) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: "Action 'grant-spawn-budget' is available only from the root interactive parent session." }],
-						isError: true,
+
 						details: { mode: "management", results: [] },
-					};
+					});
 				}
 				deps.state.currentSessionId = resolveCurrentSessionId(ctx.sessionManager);
 				if (!deps.state.currentSessionId) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: "Action 'grant-spawn-budget' requires an active parent session id." }],
-						isError: true,
+
 						details: { mode: "management", results: [] },
-					};
+					});
 				}
 				if (hasActiveSubagentChildren(deps.state)) {
 					const spawnBudget = getSpawnBudgetSnapshot(deps.state, deps.config, deps.state.currentSessionId);
-					return {
+					return toolError({
 						content: [{ type: "text", text: "Spawn budget grants are rejected while current-session children are queued or running. Wait for them to settle, then retry the explicit grant." }],
-						isError: true,
+
 						details: { mode: "management", results: [], spawnBudget },
-					};
+					});
 				}
 				const sessionId = deps.state.currentSessionId;
 				const additional = paramsWithResolvedCwd.additional ?? Number.NaN;
 				const preview = preflightSpawnBudgetGrant(deps.state, deps.config, sessionId, additional);
 				if (preview.error) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: preview.error }],
-						isError: true,
+
 						details: { mode: "management", results: [], spawnBudget: preview.snapshot },
-					};
+					});
 				}
 				const confirmed = await ctx.ui.confirm(
 					"Grant subagent spawn budget?",
@@ -3818,18 +3825,18 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 					|| currentBudget.used !== preview.snapshot.used
 					|| currentBudget.granted !== preview.snapshot.granted
 				) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: "Spawn budget grant was not applied because the session, budget, or active-child state changed while confirmation was open." }],
-						isError: true,
+
 						details: { mode: "management", results: [], spawnBudget: currentBudget },
-					};
+					});
 				}
 				const granted = grantSpawnBudget(deps.state, deps.config, sessionId, additional);
-				return {
-					content: [{ type: "text", text: granted.error ?? `Spawn budget grant applied: +${additional}. ${formatSpawnBudget(granted.snapshot)}` }],
-					...(granted.error ? { isError: true } : {}),
-					details: { mode: "management", results: [], spawnBudget: granted.snapshot },
+				const toolResult = {
+					content: [{ type: "text" as const, text: granted.error ?? `Spawn budget grant applied: +${additional}. ${formatSpawnBudget(granted.snapshot)}` }],
+					details: { mode: "management" as const, results: [], spawnBudget: granted.snapshot },
 				};
+				return granted.error ? toolError(toolResult) : toolResult;
 			}
 			if (action === "doctor") {
 				let currentSessionFile: string | null = null;
@@ -3902,7 +3909,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 						}
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
-						return withBudget({ content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } });
+						return withBudget(toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } }));
 					}
 				} else {
 					const foreground = getForegroundControl(deps.state, undefined);
@@ -3922,7 +3929,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			if (action === "steer") {
 				deps.state.currentSessionId = resolveCurrentSessionId(ctx.sessionManager);
 				const message = (paramsWithResolvedCwd.message ?? paramsWithResolvedCwd.task ?? "").trim();
-				if (!message) return { content: [{ type: "text", text: "action='steer' requires message." }], isError: true, details: { mode: "management", results: [] } };
+				if (!message) return toolError({ content: [{ type: "text", text: "action='steer' requires message." }],  details: { mode: "management", results: [] } });
 				const targetRunId = paramsWithResolvedCwd.runId ?? paramsWithResolvedCwd.id;
 				if (paramsWithResolvedCwd.dir) {
 					try {
@@ -3931,20 +3938,20 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 						return steerAsyncRun({ state: deps.state, runId, message, index: paramsWithResolvedCwd.index, kill: deps.kill, location, signal, recover: ({ absoluteDeadlineAt, ...limits }) => resumeAsyncRun({ params: { ...limits, action: "resume", id: runId, message }, requestCwd, ctx, deps, absoluteDeadlineAt }) });
 					} catch (error) {
 						const text = error instanceof Error ? error.message : String(error);
-						return { content: [{ type: "text", text }], isError: true, details: { mode: "management", results: [] } };
+						return toolError({ content: [{ type: "text", text }],  details: { mode: "management", results: [] } });
 					}
 				}
-				if (!targetRunId) return { content: [{ type: "text", text: "action='steer' requires id or dir." }], isError: true, details: { mode: "management", results: [] } };
+				if (!targetRunId) return toolError({ content: [{ type: "text", text: "action='steer' requires id or dir." }],  details: { mode: "management", results: [] } });
 				let resolved: ResolvedSubagentRunId | undefined;
 				try {
 					resolved = resolveSubagentRunId(targetRunId, { state: deps.state, nested: nestedResolutionScopeForExecutor(deps) });
 				} catch (error) {
 					const text = error instanceof Error ? error.message : String(error);
-					return { content: [{ type: "text", text }], isError: true, details: { mode: "management", results: [] } };
+					return toolError({ content: [{ type: "text", text }],  details: { mode: "management", results: [] } });
 				}
 				if (resolved?.kind === "nested") return steerNestedRun({ target: resolved, message, index: paramsWithResolvedCwd.index, signal });
-				if (resolved?.kind === "foreground") return { content: [{ type: "text", text: "action='steer' currently supports live async Pi child sessions only; use action='interrupt' or action='resume' for foreground runs." }], isError: true, details: { mode: "management", results: [] } };
-				if (resolved?.kind !== "async") return { content: [{ type: "text", text: `No async run found for '${targetRunId}'.` }], isError: true, details: { mode: "management", results: [] } };
+				if (resolved?.kind === "foreground") return toolError({ content: [{ type: "text", text: "action='steer' currently supports live async Pi child sessions only; use action='interrupt' or action='resume' for foreground runs." }],  details: { mode: "management", results: [] } });
+				if (resolved?.kind !== "async") return toolError({ content: [{ type: "text", text: `No async run found for '${targetRunId}'.` }],  details: { mode: "management", results: [] } });
 				return steerAsyncRun({ state: deps.state, runId: resolved.id, message, index: paramsWithResolvedCwd.index, kill: deps.kill, location: resolved.location, signal, recover: ({ absoluteDeadlineAt, ...limits }) => resumeAsyncRun({ params: { ...limits, action: "resume", id: resolved!.id, message }, requestCwd, ctx, deps, absoluteDeadlineAt }) });
 			}
 			if (action === "append-step") {
@@ -3959,11 +3966,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			}
 			if (action === "schedule" || action === "schedule-list" || action === "schedule-status" || action === "schedule-cancel") {
 				if (!deps.handleScheduledRunAction) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: `Action '${action}' is not available in this subagent context.` }],
-						isError: true,
+
 						details: { mode: "management", results: [] },
-					};
+					});
 				}
 				// Scheduled launches re-enter the executor when they fire, so the session default is read at launch time there.
 				return deps.handleScheduledRunAction(paramsWithResolvedCwd, ctx);
@@ -3977,18 +3984,18 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 						return stopAsyncRun(deps.state, location.resolvedId ?? targetRunId ?? path.basename(location.asyncDir ?? paramsWithResolvedCwd.dir), deps.kill, location);
 					} catch (error) {
 						const text = error instanceof Error ? error.message : String(error);
-						return { content: [{ type: "text", text }], isError: true, details: { mode: "management", results: [] } };
+						return toolError({ content: [{ type: "text", text }],  details: { mode: "management", results: [] } });
 					}
 				}
-				if (!targetRunId) return { content: [{ type: "text", text: "action='stop' requires id or dir." }], isError: true, details: { mode: "management", results: [] } };
+				if (!targetRunId) return toolError({ content: [{ type: "text", text: "action='stop' requires id or dir." }],  details: { mode: "management", results: [] } });
 				try {
 					resolved = resolveSubagentRunId(targetRunId, { state: deps.state, nested: nestedResolutionScopeForExecutor(deps) });
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
-					return { content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } };
+					return toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } });
 				}
-				if (resolved?.kind === "nested") return { content: [{ type: "text", text: "action='stop' supports current-session top-level async runs only." }], isError: true, details: { mode: "management", results: [] } };
-				if (resolved?.kind === "foreground") return { content: [{ type: "text", text: "action='stop' supports async runs only. Use action='interrupt' for foreground runs." }], isError: true, details: { mode: "management", results: [] } };
+				if (resolved?.kind === "nested") return toolError({ content: [{ type: "text", text: "action='stop' supports current-session top-level async runs only." }],  details: { mode: "management", results: [] } });
+				if (resolved?.kind === "foreground") return toolError({ content: [{ type: "text", text: "action='stop' supports async runs only. Use action='interrupt' for foreground runs." }],  details: { mode: "management", results: [] } });
 				const stopResult = stopAsyncRun(
 					deps.state,
 					resolved?.kind === "async" ? resolved.id : targetRunId,
@@ -3996,11 +4003,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 					resolved?.kind === "async" ? resolved.location : undefined,
 				);
 				if (stopResult) return stopResult;
-				return {
+				return toolError({
 					content: [{ type: "text", text: "No stoppable async run found in this session." }],
-					isError: true,
+
 					details: { mode: "management", results: [] },
-				};
+				});
 			}
 			if (action === "interrupt") {
 				const targetRunId = paramsWithResolvedCwd.runId ?? paramsWithResolvedCwd.id;
@@ -4010,7 +4017,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 						resolved = resolveSubagentRunId(targetRunId, { state: deps.state, nested: nestedResolutionScopeForExecutor(deps) });
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
-						return { content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } };
+						return toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } });
 					}
 				}
 				if (resolved?.kind === "nested") return interruptNestedRun(resolved);
@@ -4025,11 +4032,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 							details: { mode: "management", results: [] },
 						};
 					}
-					return {
+					return toolError({
 						content: [{ type: "text", text: `Foreground run ${foreground.runId} has no active child step to interrupt.` }],
-						isError: true,
+
 						details: { mode: "management", results: [] },
-					};
+					});
 				}
 				const asyncInterruptResult = interruptAsyncRun(
 					deps.state,
@@ -4038,25 +4045,25 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 					resolved?.kind === "async" ? resolved.location : undefined,
 				);
 				if (asyncInterruptResult) return asyncInterruptResult;
-				return {
+				return toolError({
 					content: [{ type: "text", text: "No interrupt-capable run found in this session." }],
-					isError: true,
+
 					details: { mode: "management", results: [] },
-				};
+				});
 			}
 			if (!(SUBAGENT_ACTIONS as readonly string[]).includes(action)) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Unknown action: ${action}. Valid: ${SUBAGENT_ACTIONS.join(", ")}` }],
-					isError: true,
+
 					details: { mode: "management" as const, results: [] },
-				};
+				});
 			}
 			if (deps.allowMutatingManagementActions === false && MUTATING_MANAGEMENT_ACTIONS.has(action)) {
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Action '${action}' is not available from child-safe subagent fanout mode.` }],
-					isError: true,
+
 					details: { mode: "management" as const, results: [] },
-				};
+				});
 			}
 			return handleManagementAction(action, paramsWithResolvedCwd, {
 				...ctx,
@@ -4067,7 +4074,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 
 		const { blocked, depth, maxDepth } = checkSubagentDepth(deps.config.maxSubagentDepth);
 		if (blocked) {
-			return {
+			return toolError({
 				content: [
 					{
 						type: "text",
@@ -4077,9 +4084,9 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 							"Complete your current task directly without delegating to further subagents.",
 					},
 				],
-				isError: true,
+
 				details: { mode: "single" as const, results: [] },
-			};
+			});
 		}
 
 		const normalized = normalizeRepeatedParallelCounts(paramsWithResolvedCwd);
@@ -4496,11 +4503,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			}
 		}
 
-		return withForkContext({
+		return withForkContext(toolError({
 			content: [{ type: "text", text: "Invalid params" }],
-			isError: true,
+
 			details: { mode: "single" as const, results: [] },
-		}, effectiveParams.context);
+		}), effectiveParams.context);
 	};
 
 	const executeWithSingleDispatchGuard = async (

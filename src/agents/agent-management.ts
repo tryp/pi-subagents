@@ -58,7 +58,29 @@ interface ManagementParams {
 }
 
 function result(text: string, isError = false): AgentToolResult<Details> {
-	return { content: [{ type: "text", text }], isError, details: { mode: "management", results: [] } };
+	const details = { mode: "management" as const, results: [] };
+	return isError ? toolError(text, details) as unknown as AgentToolResult<Details> : { content: [{ type: "text", text }], isError: false, details } as AgentToolResult<Details>;
+}
+
+/** Mark a tool result for the extension's tool_result hook. */
+export function toolError<T extends AgentToolResult<Details>>(toolResult: T): T & { isError: true; details: NonNullable<T["details"]> & { toolError: true } };
+/** Build a tool failure result for the extension's tool_result hook. */
+export function toolError(text: string, details: unknown): { content: { type: "text"; text: string }[]; isError: true; details: Record<string, unknown> };
+export function toolError(textOrResult: string | { content: unknown; details?: unknown }, details?: unknown): object {
+	if (typeof textOrResult !== "string") {
+		const safeDetails = textOrResult.details && typeof textOrResult.details === "object" ? textOrResult.details : {};
+		return { ...textOrResult, isError: true, details: { ...safeDetails, toolError: true } };
+	}
+	const safeDetails = details && typeof details === "object" ? details : {};
+	return { content: [{ type: "text", text: textOrResult }], isError: true, details: { ...safeDetails, toolError: true } };
+}
+
+/** Return the host-recognized failure flag for marked extension tool results. */
+export function toolResultErrorHook(event: { details?: unknown }): { isError: true } | undefined {
+	const details = event.details;
+	return details && typeof details === "object" && (details as { toolError?: unknown }).toolError === true
+		? { isError: true }
+		: undefined;
 }
 
 function parseCsv(value: string): string[] {

@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 /**
  * Async execution logic for subagent tool
  */
@@ -577,11 +578,11 @@ function spawnRunner(cfg: object, suffix: string, cwd: string): { pid?: number; 
 }
 
 function formatAsyncStartError(mode: SubagentRunMode, message: string): AsyncExecutionResult {
-	return {
+	return toolError({
 		content: [{ type: "text", text: message }],
-		isError: true,
+
 		details: { mode, results: [] },
-	};
+	});
 }
 
 const UNAVAILABLE_SUBAGENT_SKILL_ERROR = "Skills not found: pi-subagents";
@@ -953,11 +954,11 @@ export function executeAsyncChain(
 		writeStartupStatus(asyncDir, id, resultMode);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to create async run directory '${asyncDir}': ${message}` }],
-			isError: true,
+
 			details: { mode: resultMode, results: [] },
-		};
+		});
 	}
 
 	const built = buildAsyncRunnerSteps(id, {
@@ -1213,11 +1214,11 @@ export function executeAsyncSingle(
 		writeStartupStatus(asyncDir, id, "single");
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to create async run directory '${asyncDir}': ${message}` }],
-			isError: true,
+
 			details: { mode: "single" as const, results: [] },
-		};
+		});
 	}
 	const skillNames = params.skills ?? agentConfig.skills ?? [];
 	const availableModels = params.availableModels;

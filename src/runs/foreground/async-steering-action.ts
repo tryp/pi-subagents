@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -26,53 +27,53 @@ export async function steerAsyncRun(input: {
 	recover?: (limits: { timeoutMs?: number; absoluteDeadlineAt?: number; turnBudget?: TurnBudgetConfig; toolBudget?: ToolBudgetConfig }) => Promise<AgentToolResult<Details>>;
 }): Promise<AgentToolResult<Details>> {
 	if (!input.location.asyncDir) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Async run '${input.runId}' has no live run directory to steer.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const asyncDir = input.location.asyncDir;
 	const status = reconcileAsyncRun(asyncDir, { kill: input.kill }).status;
 	if (input.state.currentSessionId && status?.sessionId !== input.state.currentSessionId) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Async run '${input.runId}' was not found in the active session.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	if (!status || (status.state !== "running" && status.state !== "queued")) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Async run '${input.runId}' is not running or queued and cannot be steered.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const steps = status.steps ?? [];
 	if (input.index !== undefined) {
 		if (input.index < 0 || input.index >= steps.length) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Async run '${status.runId}' has ${steps.length} children. Index ${input.index} is out of range.` }],
-				isError: true,
+
 				details: { mode: "management", results: [] },
-			};
+			});
 		}
 		const targetStep = steps[input.index];
 		if (targetStep && targetStep.status !== "running" && targetStep.status !== "pending") {
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Async run '${status.runId}' child ${input.index} is ${targetStep.status} and cannot be steered.` }],
-				isError: true,
+
 				details: { mode: "management", results: [] },
-			};
+			});
 		}
 	} else {
 		const running = steps.filter((step) => step.status === "running");
 		if (running.length === 0 && steps.length > 1) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Async run '${status.runId}' has no running child yet. Provide index to steer a queued child.` }],
-				isError: true,
+
 				details: { mode: "management", results: [] },
-			};
+			});
 		}
 	}
 	const runningIndexes = steps
@@ -81,11 +82,11 @@ export async function steerAsyncRun(input: {
 	const effectiveTargetIndex = input.index ?? (status.mode === "single" && runningIndexes.length === 0 && steps[0]?.status === "pending" ? 0 : undefined);
 	const targetIndexes = effectiveTargetIndex !== undefined ? [effectiveTargetIndex] : runningIndexes;
 	if (targetIndexes.length === 0) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Async run '${status.runId}' has no running child to steer.` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	const requestId = randomUUID();
 	let requestPath: string;
@@ -97,11 +98,11 @@ export async function steerAsyncRun(input: {
 			id: requestId,
 		});
 	} catch (error) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Failed to queue steering for async run ${status.runId}: ${error instanceof Error ? error.message : String(error)}` }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 	input.onRequestQueued?.(requestPath);
 	const tracked = input.state.asyncJobs.get(status.runId);
@@ -217,14 +218,13 @@ export async function steerAsyncRun(input: {
 			}
 			const failed = failedStatus?.steering ? actionResultFromSteeringStatus(failedStatus.steering, status.runId, requestId) : undefined;
 			appendSteeringNotice("failed", `Steering failed for run ${status.runId}: ${reason}`);
-			return { content: [{ type: "text", text: `Steering failed for async run ${status.runId} (request ${requestId}): ${reason}` }], isError: true, details: { mode: "management", results: [], steering: failed ?? { requestId, state: "failed", sourceRunId: status.runId, targets: [{ index: input.index ?? 0, state: "failed", reason }] } } };
+			return toolError({ content: [{ type: "text", text: `Steering failed for async run ${status.runId} (request ${requestId}): ${reason}` }],  details: { mode: "management", results: [], steering: failed ?? { requestId, state: "failed", sourceRunId: status.runId, targets: [{ index: input.index ?? 0, state: "failed", reason }] } } });
 		}
 	}
 	const stateText = result.state === "delivered" ? "delivered" : result.state === "scheduled" ? "scheduled" : result.state === "recovered" ? "recovered" : result.state === "failed" ? "failed" : result.state === "partial" ? "partial" : "pending";
-	const isError = result.state === "failed" || result.state === "partial";
-	return {
-		content: [{ type: "text", text: `Steering ${stateText} for async run ${status.runId} (request ${requestId}).` }],
-		...(isError ? { isError: true } : {}),
-		details: { mode: "management", results: [], steering: result },
+	const toolResult = {
+		content: [{ type: "text" as const, text: `Steering ${stateText} for async run ${status.runId} (request ${requestId}).` }],
+		details: { mode: "management" as const, results: [], steering: result },
 	};
+	return result.state === "failed" || result.state === "partial" ? toolError(toolResult) : toolResult as AgentToolResult<Details>;
 }

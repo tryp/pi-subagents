@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
+import { toolError } from "../../agents/agent-management.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
 import { formatDuration, shortenPath } from "../../shared/formatters.ts";
@@ -202,11 +203,8 @@ function describeScheduledTarget(params: SubagentParamsLike): string {
 }
 
 function textResult(text: string, isError = false): AgentToolResult<Details> {
-	return {
-		content: [{ type: "text", text }],
-		...(isError ? { isError: true } : {}),
-		details: { mode: "management", results: [] },
-	};
+	const toolResult = { content: [{ type: "text" as const, text }], details: { mode: "management" as const, results: [] } };
+	return isError ? toolError(toolResult) : toolResult as AgentToolResult<Details>;
 }
 
 function resolveJobById(jobs: ScheduledRunJob[], requestedId: string): ScheduledRunJob {

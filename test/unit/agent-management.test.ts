@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { handleCreate, handleList, handleManagementAction, handleUpdate } from "../../src/agents/agent-management.ts";
+import { handleCreate, handleList, handleManagementAction, handleUpdate, toolError, toolResultErrorHook } from "../../src/agents/agent-management.ts";
 import { clearSkillCache } from "../../src/agents/skills.ts";
 
 let tempDir = "";
@@ -16,6 +16,18 @@ function readText(result: { content: Array<{ type: string; text?: string }> }): 
 	assert.equal(typeof first.text, "string");
 	return first.text;
 }
+
+describe("tool error bridge", () => {
+	it("marks tool failures for the extension tool_result hook without replacing content or details", () => {
+		const details = { mode: "management", results: [{ name: "agent-a" }] };
+		const marked = toolError("failed to run", details);
+
+		assert.deepEqual(marked.content, [{ type: "text", text: "failed to run" }]);
+		assert.deepEqual(marked.details, { ...details, toolError: true });
+		assert.deepEqual(toolResultErrorHook(marked), { isError: true });
+		assert.equal(toolResultErrorHook({ details }), undefined);
+	});
+});
 
 describe("agent management config parsing", () => {
 	beforeEach(() => {

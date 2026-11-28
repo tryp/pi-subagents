@@ -52,6 +52,7 @@
 
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { stat as statFile } from "node:fs/promises";
+import { toolError } from "../../agents/agent-management.ts";
 import {
 	listBackgroundWorkWakeChannels,
 	snapshotBackgroundWork,
@@ -327,11 +328,8 @@ function summarizeTerminalRuns(runs: AsyncRunSummary[], providerFinishedCount = 
 }
 
 function result(text: string, isError = false): AgentToolResult<Details> {
-	return {
-		content: [{ type: "text", text }],
-		...(isError ? { isError: true } : {}),
-		details: { mode: "management", results: [] },
-	};
+	const toolResult = { content: [{ type: "text" as const, text }], details: { mode: "management" as const, results: [] } };
+	return isError ? toolError(toolResult) : toolResult as AgentToolResult<Details>;
 }
 
 /** One child's result as the parent receives it in a wait result. */
@@ -500,11 +498,8 @@ function resultWithStepResults(
 	isError = false,
 ): AgentToolResult<Details> {
 	if (views.length === 0) return result(text, isError);
-	return {
-		content: [{ type: "text", text }],
-		...(isError ? { isError: true } : {}),
-		details: { mode: "management", results: [], stepResults: views },
-	};
+	const toolResult = { content: [{ type: "text" as const, text }], details: { mode: "management" as const, results: [], stepResults: views } };
+	return isError ? toolError(toolResult) : toolResult as AgentToolResult<Details>;
 }
 
 function resultWithSupervisorCheckpoint(

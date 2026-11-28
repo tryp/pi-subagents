@@ -1,3 +1,4 @@
+import { toolError } from "../agents/agent-management.ts";
 /**
  * Subagent Tool
  *
@@ -20,6 +21,7 @@ import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { keyText, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Spacer, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { discoverAgents } from "../agents/agents.ts";
+import { toolResultErrorHook } from "../agents/agent-management.ts";
 import { cleanupAllArtifactDirs, cleanupOldArtifacts, getArtifactsDir } from "../shared/artifacts.ts";
 import { resolveCurrentSessionId } from "../shared/session-identity.ts";
 import { cleanupOldChainDirs } from "../shared/settings.ts";
@@ -336,11 +338,11 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		config,
 		launch: (params, ctx, signal) => {
 			if (!executorExecute) {
-				return Promise.resolve({
+				return Promise.resolve(toolError({
 					content: [{ type: "text", text: "Scheduled subagent launch is unavailable (executor not ready)." }],
-					isError: true,
+
 					details: { mode: "management" as const, results: [] },
-				});
+				}));
 			}
 			return executorExecute(randomUUID(), params, signal, undefined, ctx);
 		},
@@ -592,13 +594,15 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 	globalStore[eventUnsubscribeStoreKey] = eventUnsubscribes;
 
 	pi.on("tool_result", (event, ctx) => {
-		if (event.toolName !== "subagent") return;
-		if (!ctx.hasUI) return;
-		state.lastUiContext = ctx;
-		if (state.asyncJobs.size > 0) {
-			refreshWidget(ctx);
-			ensurePoller();
+		const errorResult = toolResultErrorHook(event);
+		if (event.toolName === "subagent" && ctx.hasUI) {
+			state.lastUiContext = ctx;
+			if (state.asyncJobs.size > 0) {
+				refreshWidget(ctx);
+				ensurePoller();
+			}
 		}
+		return errorResult;
 	});
 
 	const cleanupSessionArtifacts = (ctx: ExtensionContext) => {

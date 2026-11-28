@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
@@ -310,11 +311,11 @@ function formatAsyncFleetLines(runs: AsyncRunSummary[]): string[] {
 
 export function inspectSubagentFleet(_params: FleetViewParams, deps: FleetViewDeps = {}): AgentToolResult<Details> {
 	if (deps.childSafe) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "Child-safe subagent fleet view is unavailable without an explicit run id. Use subagent({ action: \"status\", id: \"...\" }) for the delegated run you can see." }],
-			isError: true,
+
 			details: { mode: "management", results: [] },
-		};
+		});
 	}
 
 	let asyncRuns: AsyncRunSummary[];
@@ -328,7 +329,7 @@ export function inspectSubagentFleet(_params: FleetViewParams, deps: FleetViewDe
 		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return { content: [{ type: "text", text: message }], isError: true, details: { mode: "management", results: [] } };
+		return toolError({ content: [{ type: "text", text: message }],  details: { mode: "management", results: [] } });
 	}
 
 	const foregroundControls = deps.state ? [...deps.state.foregroundControls.values()] : [];

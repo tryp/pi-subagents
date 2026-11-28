@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 /**
  * Chain execution logic for subagent tool
  */
@@ -191,11 +192,11 @@ function buildChainExecutionDetails(input: ChainExecutionDetailsInput): Details 
 }
 
 function buildChainExecutionErrorResult(message: string, input: ChainExecutionDetailsInput): ChainExecutionResult {
-	return {
+	return toolError({
 		content: [{ type: "text", text: message }],
-		isError: true,
+
 		details: buildChainExecutionDetails(input),
-	};
+	});
 }
 
 function ensureParallelProgressFile(
@@ -580,11 +581,11 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 		validateChainOutputBindings(chainSteps, { maxItems: params.dynamicFanoutMaxItems });
 	} catch (error) {
 		if (error instanceof ChainOutputValidationError) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: error.message }],
-				isError: true,
+
 				details: buildChainExecutionDetails(makeDetailsInput()),
-			};
+			});
 		}
 		throw error;
 	}
@@ -604,11 +605,11 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 			const config = agents.find((a) => a.name === step.agent);
 			if (!config) {
 				removeChainDir(chainDir);
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Unknown agent: ${step.agent}` }],
-					isError: true,
+
 					details: buildChainExecutionDetails(makeDetailsInput({ currentStepIndex: seqSteps.indexOf(step) })),
-				};
+				});
 			}
 			agentConfigs.push(config);
 		}
@@ -843,14 +844,14 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 						index: stepIndex,
 						error: errorMsg,
 					});
-					return finalizeParallelResult({
+					return finalizeParallelResult(toolError({
 						content: [{ type: "text", text: summary }],
-						isError: true,
+
 						details: buildChainExecutionDetails(makeDetailsInput({
 							currentStepIndex: stepIndex,
 							currentFlatIndex: globalTaskIndex - step.parallel.length + failures[0]!.originalIndex,
 						})),
-					});
+					}));
 				}
 
 				for (let taskIndex = 0; taskIndex < parallelResults.length; taskIndex++) {
@@ -1067,14 +1068,14 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 					index: stepIndex,
 					error: errorMsg,
 				});
-				return {
+				return toolError({
 					content: [{ type: "text", text: summary }],
-					isError: true,
+
 					details: buildChainExecutionDetails(makeDetailsInput({
 						currentStepIndex: stepIndex,
 						currentFlatIndex: dynamicStartIndex + failures[0]!.originalIndex,
 					})),
-				};
+				});
 			}
 			try {
 				await validateDynamicCollection(step.collect.outputSchema, collected);
@@ -1131,11 +1132,11 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 			const agentConfig = agents.find((a) => a.name === seqStep.agent);
 			if (!agentConfig) {
 				removeChainDir(chainDir);
-				return {
+				return toolError({
 					content: [{ type: "text", text: `Unknown agent: ${seqStep.agent}` }],
-					isError: true,
+
 					details: buildChainExecutionDetails(makeDetailsInput({ currentStepIndex: stepIndex, currentFlatIndex: globalTaskIndex })),
-				};
+				});
 			}
 
 			const tuiOverride = tuiBehaviorOverrides?.[stepIndex];
@@ -1361,11 +1362,11 @@ export async function executeChain(params: ChainExecutionParams): Promise<ChainE
 					index: stepIndex,
 					error: r.error || "Chain failed",
 				});
-				return {
+				return toolError({
 					content: [{ type: "text", text: summary }],
 					details: buildChainExecutionDetails(makeDetailsInput({ currentStepIndex: stepIndex, currentFlatIndex: childIndex })),
-					isError: true,
-				};
+
+				});
 			}
 
 			if (behavior.output) {

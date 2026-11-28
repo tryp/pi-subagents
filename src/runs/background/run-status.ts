@@ -1,3 +1,4 @@
+import { toolError } from "../../agents/agent-management.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
@@ -199,32 +200,32 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 	const resultsDir = deps.resultsDir ?? RESULTS_DIR;
 	const currentSessionId = deps.state?.currentSessionId ?? undefined;
 	if (params.view && params.view !== "fleet" && params.view !== "transcript") {
-		return {
+		return toolError({
 			content: [{ type: "text", text: `Unknown status view: ${params.view}. Valid: fleet, transcript.` }],
-			isError: true,
+
 			details: { mode: "single", results: [] },
-		};
+		});
 	}
 	if (params.view === "fleet") {
 		return inspectSubagentFleet(params, { asyncDirRoot, resultsDir, kill: deps.kill, now: deps.now, state: deps.state, childSafe: Boolean(deps.nested) });
 	}
 	if (!params.id && !params.runId && !params.dir) {
 		if (deps.nested) {
-			return {
+			return toolError({
 				content: [{ type: "text", text: "Child-safe subagent status requires an id when no foreground run is active." }],
-				isError: true,
+
 				details: { mode: "single", results: [] },
-			};
+			});
 		}
 		try {
 			const runs = listAsyncRuns(asyncDirRoot, { states: ["queued", "running"], sessionId: currentSessionId, resultsDir, kill: deps.kill, now: deps.now });
 			if (params.view === "transcript") {
 				if (runs.length === 1) return inspectSubagentStatus({ ...params, id: runs[0]!.id }, deps);
-				return {
+				return toolError({
 					content: [{ type: "text", text: runs.length === 0 ? "No active async run transcript is available." : `Transcript view requires an id when ${runs.length} active async runs exist. Use subagent({ action: "status", view: "fleet" }) to choose one.` }],
-					isError: true,
+
 					details: { mode: "single", results: [] },
-				};
+				});
 			}
 			return {
 				content: [{ type: "text", text: formatAsyncRunList(runs) }],
@@ -232,11 +233,11 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 			};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			return {
+			return toolError({
 				content: [{ type: "text", text: message }],
-				isError: true,
+
 				details: { mode: "single", results: [] },
-			};
+			});
 		}
 	}
 
@@ -255,7 +256,7 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 						};
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
-						return { content: [{ type: "text", text: message }], isError: true, details: { mode: "single", results: [] } };
+						return toolError({ content: [{ type: "text", text: message }],  details: { mode: "single", results: [] } });
 					}
 				}
 			}
@@ -268,7 +269,7 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 						return { content: [{ type: "text", text: formatNestedRunTranscript(nested.match.run, { index: params.index, lines: params.lines, sessionRoots: deps.sessionRoots }) }], details: { mode: "single", results: [] } };
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
-						return { content: [{ type: "text", text: message }], isError: true, details: { mode: "single", results: [] } };
+						return toolError({ content: [{ type: "text", text: message }],  details: { mode: "single", results: [] } });
 					}
 				}
 				return { content: [{ type: "text", text: formatNestedExactStatus(nested.match.rootRunId, nested.match.run) }], details: { mode: "single", results: [] } };
@@ -280,20 +281,20 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return {
+		return toolError({
 			content: [{ type: "text", text: message }],
-			isError: true,
+
 			details: { mode: "single", results: [] },
-		};
+		});
 	}
 	const { asyncDir, resultPath, resolvedId } = location;
 
 	if (!asyncDir && !resultPath) {
-		return {
+		return toolError({
 			content: [{ type: "text", text: "Async run not found. Provide id or dir." }],
-			isError: true,
+
 			details: { mode: "single", results: [] },
-		};
+		});
 	}
 
 	if (asyncDir) {
@@ -302,11 +303,11 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 			reconciliation = reconcileAsyncRun(asyncDir, { resultsDir, kill: deps.kill, now: deps.now });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			return {
+			return toolError({
 				content: [{ type: "text", text: message }],
-				isError: true,
+
 				details: { mode: "single", results: [] },
-			};
+			});
 		}
 		const status = reconciliation.status;
 		const effectiveRunId = status?.runId ?? resolvedId ?? "unknown";
@@ -315,17 +316,17 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 		if (status) {
 			if (params.view === "transcript") {
 				if (currentSessionId && status.sessionId !== currentSessionId) {
-					return {
+					return toolError({
 						content: [{ type: "text", text: "Transcript view is only available for async runs owned by the current session." }],
-						isError: true,
+
 						details: { mode: "single", results: [] },
-					};
+					});
 				}
 				try {
 					return { content: [{ type: "text", text: formatAsyncRunTranscript(status, asyncDir, { index: params.index, lines: params.lines, sessionRoots: deps.sessionRoots }) }], details: { mode: "single", results: [] } };
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
-					return { content: [{ type: "text", text: message }], isError: true, details: { mode: "single", results: [] } };
+					return toolError({ content: [{ type: "text", text: message }],  details: { mode: "single", results: [] } });
 				}
 			}
 			let nestedChildren: NestedRunSummary[] = [];
@@ -415,7 +416,7 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 					return { content: [{ type: "text", text: formatAsyncResultTranscript(data, resultPath, { index: params.index, lines: params.lines }) }], details: { mode: "single", results: [] } };
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
-					return { content: [{ type: "text", text: message }], isError: true, details: { mode: "single", results: [] } };
+					return toolError({ content: [{ type: "text", text: message }],  details: { mode: "single", results: [] } });
 				}
 			}
 			const status = data.state === "stopped" ? "stopped" : data.success ? "complete" : data.state === "paused" || data.exitCode === 0 ? "paused" : "failed";
@@ -427,17 +428,17 @@ export function inspectSubagentStatus(params: RunStatusParams, deps: RunStatusDe
 			return { content: [{ type: "text", text: lines.join("\n") }], details: { mode: "single", results: [] } };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			return {
+			return toolError({
 				content: [{ type: "text", text: `Failed to read async result file: ${message}` }],
-				isError: true,
+
 				details: { mode: "single", results: [] },
-			};
+			});
 		}
 	}
 
-	return {
+	return toolError({
 		content: [{ type: "text", text: "Status file not found." }],
-		isError: true,
+
 		details: { mode: "single", results: [] },
-	};
+	});
 }

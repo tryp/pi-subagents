@@ -1,4 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
+import { toolError } from "../agents/agent-management.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { THINKING_LEVELS, type ThinkingLevel } from "../shared/model-info.ts";
 import type { Details } from "../shared/types.ts";
@@ -18,11 +19,8 @@ interface WatchdogToolParams {
 }
 
 function result(text: string, isError = false): AgentToolResult<Details> {
-	return {
-		content: [{ type: "text", text }],
-		...(isError ? { isError: true } : {}),
-		details: { mode: "management", results: [] },
-	};
+	const toolResult = { content: [{ type: "text" as const, text }], details: { mode: "management" as const, results: [] } };
+	return isError ? toolError(toolResult) as AgentToolResult<Details> : toolResult as AgentToolResult<Details>;
 }
 
 function messageFromError(error: unknown): string {
