@@ -55,37 +55,66 @@ test("undefined pid causes no write and no failure", () => {
 	assert.equal(entries.length, 0);
 });
 
-test("repeated identical failures record one entry carrying the count", () => {
+test("repeated identical failures converge to the real count", () => {
 	process.env.PI_JOB_CGROUP = join(temp(), "missing");
 	const { entries, record } = recorder();
 	setJobCgroupEntry(record);
 	joinJobCgroup(12);
 	joinJobCgroup(13);
 	joinJobCgroup(14);
-	// Every failure is counted; the log gets one row per distinct reason.
+	// Every failure is counted; rows are emitted at occurrences 1 and 2, so a
+	// missing tier costs O(log n) rows instead of one per failure or one stale row.
 	assert.equal(getJobCgroupFailureCount(), 3);
-	assert.equal(entries.length, 1);
+	assert.equal(entries.length, 2);
 	assert.equal(entries[0].type, "pi-tier-join");
 	assert.deepEqual(entries[0].data, {
 		pid: 12,
 		ok: false,
 		reason: "PI_JOB_CGROUP is not an existing directory",
+		occurrences: 1,
 		failures: 1,
+	});
+	assert.deepEqual(entries[1].data, {
+		pid: 13,
+		ok: false,
+		reason: "PI_JOB_CGROUP is not an existing directory",
+		occurrences: 2,
+		failures: 2,
 	});
 });
 
-test("distinct failure reasons each record once", () => {
+test("a long run of identical failures stays logarithmic and lands the total", () => {
+	process.env.PI_JOB_CGROUP = join(temp(), "missing");
+	const { entries, record } = recorder();
+	setJobCgroupEntry(record);
+	for (let i = 0; i < 8; i++) joinJobCgroup(100 + i);
+	assert.equal(getJobCgroupFailureCount(), 8);
+	assert.deepEqual(
+		entries.map((entry) => (entry.data as { occurrences: number }).occurrences),
+		[1, 2, 4, 8],
+	);
+	assert.equal((entries.at(-1)!.data as { failures: number }).failures, 8);
+});
+
+test("distinct failure reasons each announce themselves", () => {
 	process.env.PI_JOB_CGROUP = "relative/path";
 	const { entries, record } = recorder();
 	setJobCgroupEntry(record);
 	joinJobCgroup(21);
-	joinJobCgroup(22);
 	process.env.PI_JOB_CGROUP = join(temp(), "missing");
+	joinJobCgroup(22);
 	joinJobCgroup(23);
 	assert.equal(getJobCgroupFailureCount(), 3);
 	assert.deepEqual(
-		entries.map((entry) => (entry.data as { reason: string }).reason),
-		["PI_JOB_CGROUP must be an absolute path", "PI_JOB_CGROUP is not an existing directory"],
+		entries.map((entry) => {
+			const data = entry.data as { reason: string; occurrences: number };
+			return [data.reason, data.occurrences];
+		}),
+		[
+			["PI_JOB_CGROUP must be an absolute path", 1],
+			["PI_JOB_CGROUP is not an existing directory", 1],
+			["PI_JOB_CGROUP is not an existing directory", 2],
+		],
 	);
 });
 

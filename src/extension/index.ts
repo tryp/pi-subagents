@@ -210,6 +210,13 @@ class SubagentControlNoticeComponent implements Component {
 }
 
 export default function registerSubagentExtension(pi: ExtensionAPI): void {
+	// The join-failure recorder is installed before the child-process early return
+	// below, because a subagent child is itself a pi process that spawns bash and
+	// pi grandchildren and its failed joins used to have no reporter at all. It is
+	// installed with a direct call rather than a session_start handler: child mode
+	// must register NOTHING (test/unit/subagent-extension-child-mode.test.ts), and
+	// pi.appendEntry needs no handler to work.
+	setJobCgroupEntry((customType, data) => pi.appendEntry(customType, data));
 	if (process.env[SUBAGENT_CHILD_ENV] === "1") {
 		return;
 	}
@@ -667,8 +674,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => {
 		sessionModelDefaults.clear();
 		resetSessionState(ctx);
-		// Batch children join the session's jobs cgroup; the bound session writer makes a
-		// failed join visible as a pi-tier-join entry instead of a silent flat session.
+		// Fresh per-session failure counters; the recorder itself is installed above.
 		setJobCgroupEntry((customType, data) => pi.appendEntry(customType, data));
 		rpcBridge.emitReady(ctx);
 		supervisorChannel.start();

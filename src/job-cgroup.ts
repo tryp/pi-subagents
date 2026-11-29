@@ -19,8 +19,10 @@ export type JobCgroupEntry = (customType: string, data: unknown) => void;
 
 let failures = 0;
 let reporter: JobCgroupEntry | undefined;
-/** One entry per distinct reason per session; a missing tier breaks every spawn. */
-let recordedReasons = new Set<string>();
+/** Per-reason occurrence counts, so a deduplicated reason still converges to the
+ * real number: one entry at occurrence 1, then 2, 4, 8 ... (O(log n) rows). */
+let occurrences = new Map<string, number>();
+let nextReport = new Map<string, number>();
 
 /**
  * Install the session-entry recorder. Called from the extension's session_start
@@ -29,7 +31,8 @@ let recordedReasons = new Set<string>();
  */
 export function setJobCgroupEntry(entry: JobCgroupEntry | undefined): void {
 	reporter = entry;
-	recordedReasons = new Set<string>();
+	occurrences = new Map<string, number>();
+	nextReport = new Map<string, number>();
 	failures = 0;
 }
 
@@ -73,11 +76,16 @@ export function joinJobCgroup(pid: number | undefined): boolean {
 	}
 
 	failures++;
-	if (!recordedReasons.has(reason)) {
-		recordedReasons.add(reason);
+	const seen = (occurrences.get(reason) ?? 0) + 1;
+	occurrences.set(reason, seen);
+	const due = nextReport.get(reason) ?? 1;
+	if (seen >= due) {
+		// A missing tier breaks every spawn, so the first occurrence announces the
+		// reason and later powers of two carry the growing total instead of a row
+		// per failure or a single stale row that reports failures: 1 forever.
+		nextReport.set(reason, seen === 1 ? 2 : seen * 2);
 		try {
-			// failures travels with the entry: one row must not lose the count.
-			reporter?.("pi-tier-join", { pid, ok: false, reason, failures });
+			reporter?.("pi-tier-join", { pid, ok: false, reason, occurrences: seen, failures });
 		} catch {
 			// Diagnostics must not affect spawning.
 		}
