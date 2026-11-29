@@ -410,16 +410,20 @@ describe("pi-subagents background-work attention after delivery", () => {
 			writeStatus(root, id("failed-unacked"), "failed");
 			writeStatus(root, id("stopped-acked"), "stopped");
 			writeStatus(root, id("paused-acked"), "paused");
+			writeStatus(root, id("paused-ended-acked"), "paused");
+			writeStatus(root, id("paused-ended-unacked"), "paused");
 			writeStatus(root, id("running-attention-acked"), "running");
-			for (const suffix of ["failed-acked", "failed-unacked", "stopped-acked", "paused-acked", "running-attention-acked"]) {
+			for (const suffix of ["failed-acked", "failed-unacked", "stopped-acked", "paused-acked", "paused-ended-acked", "paused-ended-unacked", "running-attention-acked"]) {
 				const statusPath = path.join(root, id(suffix), "status.json");
 				const status = JSON.parse(fs.readFileSync(statusPath, "utf8"));
 				delete status.pid;
 				if (suffix === "running-attention-acked") status.steps[0].activityState = "needs_attention";
+				// A pause that arrives after the run's work ended leaves no child to resume.
+				if (suffix.startsWith("paused-ended-")) status.endedAt = Date.now();
 				fs.writeFileSync(statusPath, JSON.stringify(status));
 			}
 			// Acknowledged = the parent session already received this run's result.
-			for (const suffix of ["failed-acked", "stopped-acked", "paused-acked", "running-attention-acked"]) {
+			for (const suffix of ["failed-acked", "stopped-acked", "paused-acked", "paused-ended-acked", "running-attention-acked"]) {
 				fs.writeFileSync(
 					path.join(root, id(suffix), "completion-ack.json"),
 					JSON.stringify({ version: 1, runId: id(suffix), acknowledgedAt: Date.now() }),
@@ -436,6 +440,10 @@ describe("pi-subagents background-work attention after delivery", () => {
 			assert.ok(attention.includes(id("failed-unacked")), "an undelivered failure must still be reported");
 			// A paused run is resumable, so an ack does not make it finished.
 			assert.ok(attention.includes(id("paused-acked")), "paused work stays actionable after delivery");
+			// ...unless nothing is left to resume: an ended pause has no verb that clears it,
+			// so a delivered one must stop waking the parent.
+			assert.ok(!attention.includes(id("paused-ended-acked")), "an acknowledged pause with no work left must not keep waking the parent");
+			assert.ok(attention.includes(id("paused-ended-unacked")), "an undelivered ended pause is still reported once");
 			// Ack suppresses terminal states only; live attention is still live.
 			assert.ok(attention.includes(id("running-attention-acked")), "a running run needing attention is unaffected by an ack");
 		} finally {

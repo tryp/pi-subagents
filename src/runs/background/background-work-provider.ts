@@ -50,7 +50,17 @@ function hasAttention(run: AsyncRunSummary, isAcknowledged: (runId: string) => b
 	// turned a finished run into a permanent alarm. A terminal run with no ack is
 	// still attention: nobody has seen it yet, which is the case this protects.
 	if (run.state === "failed" || run.state === "stopped") return !isAcknowledged(run.id);
-	if (run.state === "paused") return true;
+	if (run.state === "paused") {
+		// Paused work is normally resumable, so delivering its result does not finish it --
+		// that is why this branch is not merged with the terminal one above. But a paused
+		// run whose work has ended (`endedAt` set) has nothing left to resume, and no verb
+		// clears it: `stop` only reaches running or queued runs, and a stopped run cannot be
+		// resumed. Such a run used to report attention forever, re-raising an autonomous
+		// wake for a batch whose result had already been delivered (2026-11-29: an
+		// interrupted parallel run whose children were all rejected). It follows the
+		// terminal rule instead.
+		return run.endedAt === undefined ? true : !isAcknowledged(run.id);
+	}
 	if (run.activityState === "needs_attention" || run.timedOut === true || run.toolBudgetBlocked === true || run.turnBudgetExceeded === true) return true;
 	if (run.turnBudget?.outcome === "exceeded" || run.toolBudget?.outcome === "hard-blocked") return true;
 	return run.steps.some((step) =>
