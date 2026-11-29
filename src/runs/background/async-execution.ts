@@ -1,3 +1,4 @@
+import { joinJobCgroup } from "../../job-cgroup.ts";
 import { toolError } from "../../agents/agent-management.ts";
 /**
  * Async execution logic for subagent tool
@@ -531,6 +532,8 @@ function spawnRunner(cfg: object, suffix: string, cwd: string): { pid?: number; 
 				...(piPackageRoot ? { [PI_CODING_AGENT_PACKAGE_ROOT_ENV]: piPackageRoot } : {}),
 			},
 		});
+			// The child may already have exec'd; join it immediately after spawn.
+			joinJobCgroup(proc.pid ?? -1);
 		closeFd(stdoutFd);
 		closeFd(stderrFd);
 		proc.on("error", (error) => {

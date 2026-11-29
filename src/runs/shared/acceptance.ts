@@ -1,3 +1,4 @@
+import { joinJobCgroup } from "../../job-cgroup.ts";
 import { spawn } from "node:child_process";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -1054,6 +1055,8 @@ function runVerifyCommand(command: AcceptanceVerifyCommand, defaultCwd: string, 
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
+			// The child may already have exec'd; join it immediately after spawn.
+			joinJobCgroup(child.pid ?? -1);
 		const finish = (result: Omit<AcceptanceVerifyResult, "id" | "command" | "cwd" | "durationMs">) => {
 			if (settled) return;
 			settled = true;

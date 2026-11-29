@@ -1,3 +1,4 @@
+import { joinJobCgroup } from "../../job-cgroup.ts";
 /**
  * Core execution logic for running subagents
  */
@@ -343,6 +344,8 @@ async function runSingleAttempt(
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
+			// The child may already have exec'd; join it immediately after spawn.
+			joinJobCgroup(proc.pid ?? -1);
 		const jsonlWriter = createJsonlWriter(shared.jsonlPath, proc.stdout);
 		let processClosed = false;
 		let settled = false;

@@ -1,3 +1,4 @@
+import { joinJobCgroup } from "../job-cgroup.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -468,6 +469,8 @@ async function collectWithTypeScriptLanguageServer(input: {
 		env: { ...process.env, NO_COLOR: "1" },
 		shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(input.command.command),
 	});
+	// The child may already have exec'd; join it immediately after spawn.
+	joinJobCgroup(child.pid ?? -1);
 	const client = new JsonRpcLspClient(child);
 	const remaining = () => Math.max(1, input.config.timeoutMs - (Date.now() - started));
 	const abort = () => client.kill();

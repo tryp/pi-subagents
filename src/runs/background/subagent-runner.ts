@@ -1,3 +1,4 @@
+import { joinJobCgroup } from "../../job-cgroup.ts";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -499,6 +500,8 @@ function runPiStreaming(
 			env: spawnEnv,
 			windowsHide: true,
 		});
+			// The child may already have exec'd; join it immediately after spawn.
+			joinJobCgroup(child.pid ?? -1);
 		const stderrTail = createBoundedByteTail();
 		if (spawnSpec.rlimitsSkipped) stderrTail.push(`${spawnSpec.rlimitsSkipped}\n`);
 		const rawStdoutTail = createBoundedByteTail();
