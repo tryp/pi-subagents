@@ -1,4 +1,5 @@
 import { toolError } from "../agents/agent-management.ts";
+import { setJobCgroupEntry } from "../job-cgroup.ts";
 /**
  * Subagent Tool
  *
@@ -666,6 +667,9 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => {
 		sessionModelDefaults.clear();
 		resetSessionState(ctx);
+		// Batch children join the session's jobs cgroup; the bound session writer makes a
+		// failed join visible as a pi-tier-join entry instead of a silent flat session.
+		setJobCgroupEntry((customType, data) => pi.appendEntry(customType, data));
 		rpcBridge.emitReady(ctx);
 		supervisorChannel.start();
 	});

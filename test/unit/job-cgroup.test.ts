@@ -4,47 +4,110 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { after, test } from "node:test";
-import { getJobCgroupFailureCount, joinJobCgroup } from "../../src/job-cgroup.ts";
+import {
+	getJobCgroupFailureCount,
+	joinJobCgroup,
+	setJobCgroupEntry,
+} from "../../src/job-cgroup.ts";
 
 const original = process.env.PI_JOB_CGROUP;
 const dirs: string[] = [];
 after(() => {
 	if (original === undefined) delete process.env.PI_JOB_CGROUP;
 	else process.env.PI_JOB_CGROUP = original;
+	setJobCgroupEntry(undefined);
 	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
-function temp(): string { const d = mkdtempSync(join(tmpdir(), "job-cgroup-")); dirs.push(d); return d; }
+function temp(): string {
+	const d = mkdtempSync(join(tmpdir(), "job-cgroup-"));
+	dirs.push(d);
+	return d;
+}
+function cgroupDir(initial = ""): string {
+	const dir = temp();
+	writeFileSync(join(dir, "cgroup.procs"), initial);
+	return dir;
+}
+type Entry = { type: string; data: unknown };
+function recorder(): { entries: Entry[]; record: (type: string, data: unknown) => void } {
+	const entries: Entry[] = [];
+	return { entries, record: (type, data) => entries.push({ type, data }) };
+}
 
-test("joins spawned child pid to configured cgroup", () => {
-	const dir = temp(); writeFileSync(join(dir, "cgroup.procs"), ""); process.env.PI_JOB_CGROUP = dir;
+test("joins a spawned child pid to the configured cgroup", () => {
+	const dir = cgroupDir();
+	process.env.PI_JOB_CGROUP = dir;
+	setJobCgroupEntry(undefined);
 	const child = spawn("sleep", ["2"]);
-	joinJobCgroup(child.pid);
+	assert.equal(joinJobCgroup(child.pid), true);
 	assert.ok(readFileSync(join(dir, "cgroup.procs"), "utf8").includes(`${child.pid}\n`));
 	child.kill();
 });
 
 test("undefined pid causes no write and no failure", () => {
-	const dir = temp(); const file = join(dir, "cgroup.procs"); writeFileSync(file, "before");
-	process.env.PI_JOB_CGROUP = dir; const before = getJobCgroupFailureCount();
-	joinJobCgroup(undefined, () => assert.fail("unexpected entry"));
-	assert.equal(readFileSync(file, "utf8"), "before"); assert.equal(getJobCgroupFailureCount(), before);
+	const dir = cgroupDir("before");
+	process.env.PI_JOB_CGROUP = dir;
+	const { entries, record } = recorder();
+	setJobCgroupEntry(record);
+	assert.equal(joinJobCgroup(undefined), false);
+	assert.equal(readFileSync(join(dir, "cgroup.procs"), "utf8"), "before");
+	assert.equal(getJobCgroupFailureCount(), 0);
+	assert.equal(entries.length, 0);
 });
 
-test("failure records one pi-tier-join entry with failure count", () => {
+test("repeated identical failures record one entry carrying the count", () => {
 	process.env.PI_JOB_CGROUP = join(temp(), "missing");
-	const entries: Array<{ type: string; data: unknown }> = [];
-	const before = getJobCgroupFailureCount();
-	const record = (type: string, data: unknown) => entries.push({ type, data });
-	joinJobCgroup(12, record); joinJobCgroup(13, record);
-	assert.equal(getJobCgroupFailureCount(), before + 2);
+	const { entries, record } = recorder();
+	setJobCgroupEntry(record);
+	joinJobCgroup(12);
+	joinJobCgroup(13);
+	joinJobCgroup(14);
+	// Every failure is counted; the log gets one row per distinct reason.
+	assert.equal(getJobCgroupFailureCount(), 3);
 	assert.equal(entries.length, 1);
 	assert.equal(entries[0].type, "pi-tier-join");
-	assert.deepEqual(entries[0].data, { pid: 12, ok: false, reason: "PI_JOB_CGROUP is not an existing directory", failures: before + 1 });
+	assert.deepEqual(entries[0].data, {
+		pid: 12,
+		ok: false,
+		reason: "PI_JOB_CGROUP is not an existing directory",
+		failures: 1,
+	});
+});
+
+test("distinct failure reasons each record once", () => {
+	process.env.PI_JOB_CGROUP = "relative/path";
+	const { entries, record } = recorder();
+	setJobCgroupEntry(record);
+	joinJobCgroup(21);
+	joinJobCgroup(22);
+	process.env.PI_JOB_CGROUP = join(temp(), "missing");
+	joinJobCgroup(23);
+	assert.equal(getJobCgroupFailureCount(), 3);
+	assert.deepEqual(
+		entries.map((entry) => (entry.data as { reason: string }).reason),
+		["PI_JOB_CGROUP must be an absolute path", "PI_JOB_CGROUP is not an existing directory"],
+	);
 });
 
 test("unset configuration does not write or record an entry", () => {
-	const dir = temp(); const file = join(dir, "cgroup.procs"); writeFileSync(file, "before");
-	delete process.env.PI_JOB_CGROUP; let entries = 0;
-	joinJobCgroup(123, () => entries++);
-	assert.equal(readFileSync(file, "utf8"), "before"); assert.equal(entries, 0);
+	const dir = cgroupDir("before");
+	delete process.env.PI_JOB_CGROUP;
+	const { entries, record } = recorder();
+	setJobCgroupEntry(record);
+	assert.equal(joinJobCgroup(123), false);
+	assert.equal(readFileSync(join(dir, "cgroup.procs"), "utf8"), "before");
+	assert.equal(entries.length, 0);
+});
+
+test("a new session records the same reason again", () => {
+	process.env.PI_JOB_CGROUP = join(temp(), "missing");
+	const first = recorder();
+	setJobCgroupEntry(first.record);
+	joinJobCgroup(31);
+	assert.equal(first.entries.length, 1);
+	const second = recorder();
+	setJobCgroupEntry(second.record);
+	joinJobCgroup(32);
+	assert.equal(second.entries.length, 1);
+	assert.equal(getJobCgroupFailureCount(), 1);
 });
