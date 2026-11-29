@@ -532,8 +532,8 @@ function spawnRunner(cfg: object, suffix: string, cwd: string): { pid?: number; 
 				...(piPackageRoot ? { [PI_CODING_AGENT_PACKAGE_ROOT_ENV]: piPackageRoot } : {}),
 			},
 		});
-			// The child may already have exec'd; join it immediately after spawn.
-			joinJobCgroup(proc.pid ?? -1);
+		// The child may already have exec'd; join it immediately after spawn.
+		if (proc.pid !== undefined) joinJobCgroup(proc.pid);
 		closeFd(stdoutFd);
 		closeFd(stderrFd);
 		proc.on("error", (error) => {

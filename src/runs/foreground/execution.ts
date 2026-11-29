@@ -344,8 +344,8 @@ async function runSingleAttempt(
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
 		});
-			// The child may already have exec'd; join it immediately after spawn.
-			joinJobCgroup(proc.pid ?? -1);
+		// The child may already have exec'd; join it immediately after spawn.
+		if (proc.pid !== undefined) joinJobCgroup(proc.pid);
 		const jsonlWriter = createJsonlWriter(shared.jsonlPath, proc.stdout);
 		let processClosed = false;
 		let settled = false;

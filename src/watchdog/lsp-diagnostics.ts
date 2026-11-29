@@ -470,7 +470,7 @@ async function collectWithTypeScriptLanguageServer(input: {
 		shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(input.command.command),
 	});
 	// The child may already have exec'd; join it immediately after spawn.
-	joinJobCgroup(child.pid ?? -1);
+	if (child.pid !== undefined) joinJobCgroup(child.pid);
 	const client = new JsonRpcLspClient(child);
 	const remaining = () => Math.max(1, input.config.timeoutMs - (Date.now() - started));
 	const abort = () => client.kill();

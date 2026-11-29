@@ -19,7 +19,9 @@ export function tierStatus(value = process.env.PI_JOB_CGROUP): { ok: boolean; re
 
 export function getJobCgroupFailureCount(): number { return failures; }
 
-export function joinJobCgroup(pid: number, appendEntry?: JobCgroupEntry): void {
+export function joinJobCgroup(pid: number | undefined, appendEntry?: JobCgroupEntry): void {
+	// spawn may return before assigning a pid; skip rather than recording a bogus -1 join.
+	if (pid === undefined) return;
 	const value = process.env.PI_JOB_CGROUP;
 	if (!value) return;
 	let reason = "joined";
