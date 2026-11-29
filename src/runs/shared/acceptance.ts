@@ -539,6 +539,7 @@ const ACCEPTANCE_REPORT_FIELDS: Record<string, keyof AcceptanceReport> = {
 	changed_files: "changedFiles",
 	testsAddedOrUpdated: "testsAddedOrUpdated",
 	tests_added_or_updated: "testsAddedOrUpdated",
+	testsAdded: "testsAddedOrUpdated",
 	commandsRun: "commandsRun",
 	commands_run: "commandsRun",
 	validationOutput: "validationOutput",
@@ -556,7 +557,7 @@ const ACCEPTANCE_REPORT_FIELDS: Record<string, keyof AcceptanceReport> = {
 	notes: "notes",
 };
 
-const CRITERION_REPORT_FIELDS = new Set(["id", "status", "evidence"]);
+const CRITERION_REPORT_FIELDS = new Set(["id", "criterion", "status", "evidence"]);
 const COMMAND_REPORT_FIELDS = new Set(["command", "result", "summary"]);
 
 function normalizedToken(value: string): string {
@@ -589,7 +590,12 @@ function normalizeCriterionReport(value: unknown, pathLabel: string, errors: str
 			errors.push(`${pathLabel}.${key}: unsupported acceptance criterion field`);
 			continue;
 		}
-		normalized[key] = key === "id" && typeof fieldValue === "string"
+		const canonical = key === "criterion" ? "id" : key;
+		if (Object.hasOwn(normalized, canonical)) {
+			errors.push(`${pathLabel}.${key}: duplicates normalized field '${canonical}'`);
+			continue;
+		}
+		normalized[canonical] = canonical === "id" && typeof fieldValue === "string"
 			? normalizedToken(fieldValue)
 			: key === "status"
 				? normalizeCriterionStatus(fieldValue)
@@ -632,6 +638,10 @@ function normalizeAcceptanceReportValue(value: unknown, pathLabel = ""): { value
 
 	const normalized: Record<string, unknown> = {};
 	for (const [key, fieldValue] of Object.entries(reportValue as Record<string, unknown>)) {
+		if (key === "acceptanceLevel") {
+			if (typeof fieldValue !== "string" || !fieldValue.trim()) errors.push(`${pathFor(reportPath, key)}: expected non-empty string`);
+			continue;
+		}
 		const canonical = ACCEPTANCE_REPORT_FIELDS[key];
 		if (!canonical) {
 			errors.push(`${pathFor(reportPath, key)}: unsupported acceptance report field`);

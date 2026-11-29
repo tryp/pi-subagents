@@ -201,6 +201,33 @@ describe("acceptance gates", () => {
 		);
 	});
 
+	it("accepts legacy report labels without relaxing evidence or criterion checks", async () => {
+		const cwd = tempRepo();
+		try {
+			const acceptance = resolveEffectiveAcceptance({ agentName: "worker", task: "Implement a fix", explicit: { level: "checked" } });
+			const legacyReport = (status: "satisfied" | "not-satisfied") => `\`\`\`acceptance-report\n${JSON.stringify({
+				acceptanceLevel: "checked",
+				criteriaSatisfied: [{ criterion: "criterion-1", status, evidence: "verified in test" }],
+				changedFiles: ["src/file.ts"],
+				testsAdded: ["test/file.test.ts"],
+				commandsRun: [{ command: "npm test", result: "passed", summary: "passed" }],
+				validationOutput: ["tests passed"],
+				residualRisks: [],
+				noStagedFiles: true,
+			})}\n\`\`\``;
+
+			const accepted = await evaluateAcceptance({ acceptance, output: legacyReport("satisfied"), cwd });
+			assert.equal(accepted.status, "checked");
+			assert.equal(accepted.childReport?.testsAddedOrUpdated?.[0], "test/file.test.ts");
+
+			const failed = await evaluateAcceptance({ acceptance, output: legacyReport("not-satisfied"), cwd });
+			assert.equal(failed.status, "rejected");
+			assert.match(acceptanceFailureMessage(failed) ?? "", /criterion-1.*not-satisfied/);
+		} finally {
+			fs.rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
 	it("parses acceptance-report fences and ignores unrelated json fences", () => {
 		const parsed = parseAcceptanceReport(report());
 
