@@ -44,6 +44,7 @@ import { enqueueChainAppendRequest, readPendingChainAppendRequests, runnerStepOu
 import { ChainOutputValidationError, validateChainOutputBindingsWithContext } from "../shared/chain-outputs.ts";
 import { acceptanceInputFromResolved, validateExecutionAcceptance } from "../shared/acceptance.ts";
 import { createForkContextResolver, forkedChildRequiresThinkingOff } from "../../shared/fork-context.ts";
+import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
 import { resolveCurrentSessionId } from "../../shared/session-identity.ts";
 import { applyIntercomBridgeToAgent, INTERCOM_BRIDGE_MARKER, resolveIntercomBridge, resolveIntercomSessionTarget, resolveSubagentIntercomTarget, type IntercomBridgeState } from "../../intercom/intercom-bridge.ts";
 import { formatControlIntercomMessage, formatControlNoticeMessage, resolveControlConfig, shouldNotifyControlEvent } from "../shared/subagent-control.ts";
@@ -4159,14 +4160,13 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		const contextPolicy = resolveAgentDefaultContextPolicy(effectiveParams, discoveredAgents);
 		effectiveParams = contextPolicy.params;
 		const expectedWorktreeRoot = effectiveParams.expectedWorktreeRoot;
-		const expectedWorktreeCwd = typeof expectedWorktreeRoot === "string"
-			&& path.resolve(expectedWorktreeRoot) === path.resolve(effectiveCwd);
-		if (contextPolicy.usesFork && path.resolve(effectiveCwd) !== path.resolve(ctx.cwd) && !expectedWorktreeCwd) {
-			return buildRequestedModeError(
-				effectiveParams,
-				`Fork context cannot launch with cwd '${effectiveCwd}' because the parent session cwd is '${ctx.cwd}'. Pass context: "fresh", or set expectedWorktreeRoot to this cwd to deliberately bind the forked session there.`,
-			);
-		}
+		const forkCwdReason = forkLaunchCwdReason({
+			forked: contextPolicy.usesFork,
+			childCwd: effectiveCwd,
+			parentCwd: ctx.cwd,
+			...(expectedWorktreeRoot !== undefined ? { expectedWorktreeRoot } : {}),
+		});
+		if (forkCwdReason) return buildRequestedModeError(effectiveParams, forkCwdReason);
 		const sessionName = resolveIntercomSessionTarget(deps.pi.getSessionName(), ctx.sessionManager.getSessionId());
 		const intercomBridge = resolveIntercomBridge({
 			config: deps.config.intercomBridge,

@@ -65,6 +65,8 @@ import {
 	Semaphore,
 } from "../shared/parallel-utils.ts";
 import { applyThinkingSuffix, buildPiArgs, cleanupTempDir } from "../shared/pi-args.ts";
+import { bindForkedSessionToAssignedWorktree, readSessionHeaderCwd } from "../../shared/session-cwd.ts";
+import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
 import { RLIMITS_ENV, decodeRlimitsEnv, resourceLimitExceededMessage, resourceLimitKindForSignal } from "../shared/rlimits.ts";
 import { outputEntryFromAsyncResult, resolveOutputReferences } from "../shared/chain-outputs.ts";
 import { createStructuredOutputRuntime, readStructuredOutput } from "../shared/structured-output.ts";
@@ -1096,6 +1098,33 @@ async function runSingleStep(
 			};
 		}
 	}
+	// A forked child resumes a copy of the parent's session, so its header cwd
+	// is the parent's; pi resolves tool calls from that header. A child launched
+	// anywhere else without an explicit worktree binding would therefore run in
+	// the parent checkout -- or trip the child guard on every call, which it
+	// cannot report because the supervisor channel is a tool too. Refuse the
+	// step here, before spawning, from the header itself: revival reconstructs
+	// single steps from a descriptor that carries no fork flag.
+	const assignedCwd = step.expectedWorktreeRoot ?? ctx.expectedWorktreeCwd;
+	const headerCwd = readSessionHeaderCwd(step.sessionFile);
+	if (headerCwd !== undefined) {
+		const forkRefusal = forkLaunchCwdReason({
+			forked: true,
+			childCwd: step.cwd ?? ctx.cwd,
+			parentCwd: headerCwd,
+			...(assignedCwd !== undefined ? { expectedWorktreeRoot: assignedCwd } : {}),
+		});
+		if (forkRefusal) {
+			return {
+				agent: step.agent,
+				output: forkRefusal,
+				exitCode: 1,
+				error: forkRefusal,
+				failureKind: "worktree_root_mismatch",
+				retryable: false,
+			};
+		}
+	}
 	if (step.importAsyncRoot) {
 		let importTimedOut = false;
 		let importStopped = false;
@@ -1261,6 +1290,16 @@ async function runSingleStep(
 		const attemptTempDirs: string[] = [];
 		let toolDiagnosticPath: string | undefined;
 		const runAttempt = async (attemptTask: string): Promise<RunPiStreamingResult> => {
+			// The fork's header still says the parent cwd (see the preflight
+			// above), and pi resolves tool calls from it. Bind it to the root this
+			// child is spawned in, before pi opens the file, on every attempt
+			// (abort recovery re-spawns on the same fork file). `step.cwd` is
+			// never the binding source: the guard compares git roots, so a
+			// nested-subdir launch still binds the root.
+			bindForkedSessionToAssignedWorktree({
+				sessionFile: step.sessionFile,
+				...(assignedCwd !== undefined ? { expectedWorktreeRoot: assignedCwd } : {}),
+			});
 			const built = buildPiArgs({
 				parentSessionId: step.parentSessionId,
 				baseArgs: ["--mode", "json", "-p"],

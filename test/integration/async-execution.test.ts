@@ -434,6 +434,46 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		});
 	}
 
+	it("refuses to spawn a forked child whose session header names a different cwd", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
+		// A fork copies the parent's header, and pi resolves tool calls from it.
+		// Launching that child in a worktree without binding the header would run
+		// it against the parent checkout -- or trip the child guard on every call,
+		// including the supervisor channel, so it could not even report. The step
+		// must be refused before any process starts.
+		const parentDir = path.join(tempDir, "repos", "parent");
+		const worktreeDir = path.join(parentDir, "tmp", "agent-worktrees", "lane-a");
+		fs.mkdirSync(worktreeDir, { recursive: true });
+		const sessionFile = path.join(tempDir, "fork-child.jsonl");
+		fs.writeFileSync(sessionFile, `${JSON.stringify({
+			type: "session",
+			version: 3,
+			id: "fork-child",
+			timestamp: "2026-12-06T00:00:00.000Z",
+			cwd: parentDir,
+			parentSession: path.join(tempDir, "parent.jsonl"),
+		})}\n`, "utf-8");
+		const id = `async-fork-refusal-${Date.now().toString(36)}`;
+		mockPi.onCall({ output: "must not run" });
+
+		executeAsyncSingle(id, {
+			agent: "worker",
+			task: "Work in the lane",
+			agentConfig: makeAgent("worker", { completionGuard: false }),
+			ctx: { pi: { events: { emit() {} } }, cwd: parentDir, currentSessionId: "session-1" },
+			artifactConfig: { enabled: false, includeInput: false, includeOutput: false, includeJsonl: false, includeMetadata: false, cleanupDays: 7 },
+			shareEnabled: false,
+			sessionRoot: path.join(tempDir, "sessions"),
+			sessionFile,
+			cwd: worktreeDir,
+			maxSubagentDepth: 2,
+			acceptance: false,
+		});
+		const payload = await readAsyncPayload(id);
+		assert.equal(payload.success, false);
+		assert.match(payload.results[0]?.error ?? "", /Fork context cannot launch with cwd/);
+		assert.equal(mockPi.callCount(), 0, "the refusal must happen before the child process starts");
+	});
+
 	it("reports jiti availability as boolean", () => {
 		const result = isAsyncAvailable();
 		assert.equal(typeof result, "boolean");

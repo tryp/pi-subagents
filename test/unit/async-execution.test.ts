@@ -50,6 +50,67 @@ describe("async runner execution", () => {
 		assert.equal(second.allowCrossProjectWrites, true);
 	});
 
+	it("refuses a fork step whose cwd is not its assigned worktree", () => {
+		const result = buildAsyncRunnerSteps("run-fork-gate", {
+			chain: [{ agent: "worker", task: "lane", cwd: "/work/lane-a" }],
+			agents: [agent("worker")],
+			ctx: { ...ctx, cwd: "/repo" },
+			forked: true,
+			asyncDir: path.join(process.cwd(), ".tmp-async-test"),
+			maxSubagentDepth: 2,
+		});
+		assert.ok("error" in result, "expected the launch to be refused");
+		assert.match(result.error, /Fork context cannot launch with cwd '\/work\/lane-a'/);
+		assert.match(result.error, /context: "fresh"/);
+	});
+
+	it("refuses a fork step that binds a different tree than it launches in", () => {
+		const result = buildAsyncRunnerSteps("run-fork-gate-mismatch", {
+			chain: [{ agent: "worker", task: "lane", cwd: "/work/lane-a", expectedWorktreeRoot: "/work/lane-b" }],
+			agents: [agent("worker")],
+			ctx: { ...ctx, cwd: "/repo" },
+			forked: true,
+			asyncDir: path.join(process.cwd(), ".tmp-async-test"),
+			maxSubagentDepth: 2,
+		});
+		assert.ok("error" in result, "expected the launch to be refused");
+		assert.match(result.error, /Fork context cannot launch with cwd '\/work\/lane-a'/);
+	});
+
+	it("accepts a fork step bound to its assigned worktree and a fresh step anywhere", () => {
+		const forked = buildAsyncRunnerSteps("run-fork-bound", {
+			chain: [{ agent: "worker", task: "lane", cwd: "/work/lane-a", expectedWorktreeRoot: "/work/lane-a" }],
+			agents: [agent("worker")],
+			ctx: { ...ctx, cwd: "/repo" },
+			forked: true,
+			asyncDir: path.join(process.cwd(), ".tmp-async-test"),
+			maxSubagentDepth: 2,
+		});
+		assert.ok("steps" in forked, `expected a successful build: ${"error" in forked ? forked.error : ""}`);
+
+		const fresh = buildAsyncRunnerSteps("run-fresh-anywhere", {
+			chain: [{ agent: "worker", task: "lane", cwd: "/work/lane-a" }],
+			agents: [agent("worker")],
+			ctx: { ...ctx, cwd: "/repo" },
+			asyncDir: path.join(process.cwd(), ".tmp-async-test"),
+			maxSubagentDepth: 2,
+		});
+		assert.ok("steps" in fresh, `a fresh launch may use any cwd: ${"error" in fresh ? fresh.error : ""}`);
+	});
+
+	it("scopes the refusal to the agents that fork", () => {
+		const result = buildAsyncRunnerSteps("run-mixed-fork", {
+			chain: [{ agent: "scout", task: "read", cwd: "/work/lane-a" }],
+			agents: [agent("worker"), agent("scout")],
+			ctx: { ...ctx, cwd: "/repo" },
+			forked: true,
+			forkedAgents: ["worker"],
+			asyncDir: path.join(process.cwd(), ".tmp-async-test"),
+			maxSubagentDepth: 2,
+		});
+		assert.ok("steps" in result, `a non-forking agent may run anywhere: ${"error" in result ? result.error : ""}`);
+	});
+
 	it("formats interactive yield and headless auto-drain guidance separately", () => {
 		const interactive = formatAsyncStartedMessage("Async: worker [interactive]", true);
 		assert.match(interactive, /interactive session[\s\S]*return control/i);

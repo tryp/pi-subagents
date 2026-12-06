@@ -116,36 +116,10 @@ function sanitizeUnsafeThinkingBlocks(entries: BranchSessionEntry[]): boolean {
 	return sanitized;
 }
 
-export function setForkedSessionCwd(sessionFile: string, cwd: string): void {
-	if (!fs.existsSync(sessionFile)) return;
-	const entries = readSessionEntries(sessionFile);
-	const header = entries[0];
-	if (header?.type !== "session") throw new Error(`Forked session has no session header: ${sessionFile}`);
-	header.cwd = path.resolve(cwd);
-	fs.writeFileSync(sessionFile, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`, "utf-8");
-}
-
-/**
- * Binds a forked child's session header to the worktree the parent allocated
- * for it. A fork copies the parent's header verbatim, so without this the child
- * process runs in its worktree while its session context resolves tool calls
- * against the parent checkout -- observed as a root-mismatch guard trip in
- * every child of a `worktree: true` + fork-context group.
- *
- * This is the single place that decides which allocated path wins, and it is
- * exported so the call site can be tested: the helper above is easy to test and
- * easy to stop calling.
- */
-export function bindForkedSessionToAssignedWorktree(options: {
-	sessionFile?: string;
-	expectedWorktreeRoot?: string;
-	expectedWorktreeCwd?: string;
-}): string | undefined {
-	const assigned = options.expectedWorktreeRoot ?? options.expectedWorktreeCwd;
-	if (!assigned || !options.sessionFile) return undefined;
-	setForkedSessionCwd(options.sessionFile, assigned);
-	return assigned;
-}
+// The header rewrite lives in a dependency-free module because the detached
+// async runner cannot load this one (it value-imports the coding-agent SDK).
+// Re-exported here so existing call sites and tests keep their import path.
+export { bindForkedSessionToAssignedWorktree, setForkedSessionCwd } from "./session-cwd.ts";
 
 function readSessionEntries(sessionFile: string): BranchSessionEntry[] {
 	const lines = fs.readFileSync(sessionFile, "utf-8").split("\n").filter((line) => line.trim().length > 0);

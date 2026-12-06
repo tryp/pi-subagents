@@ -28,6 +28,7 @@ import { buildModelCandidates, formatModelResolutionReceipt, isDefaultedAgentMod
 import type { ModelScopeConfig } from "../shared/model-scope.ts";
 import { resolveEffectiveThinking } from "../../shared/model-info.ts";
 import { resolveExpectedWorktreeAgentCwd } from "../shared/worktree.ts";
+import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
 import { buildWorkflowGraphSnapshot } from "../shared/workflow-graph.ts";
 import { ChainOutputValidationError, validateChainOutputBindings } from "../shared/chain-outputs.ts";
 import { createStructuredOutputRuntime } from "../shared/structured-output.ts";
@@ -675,6 +676,20 @@ export function buildAsyncRunnerSteps(id: string, params: AsyncRunnerStepBuildPa
 		const rlimitsUnsupported = rlimitsEnforceabilityError(resolvedRlimits.rlimits, process.platform, () => resolvePrlimitPath() !== undefined);
 		if (rlimitsUnsupported) throw new AsyncStartValidationError(rlimitsUnsupported);
 		const stepCwd = resolveChildCwd(runnerCwd, s.cwd);
+		// Per-step, unlike the foreground single-launch check, which sees only
+		// the run-level cwd: a fork child launched in a worktree without an
+		// explicit binding would run in the parent checkout (or block on the
+		// guard) and cannot report it, because every tool is refused. A
+		// runner-allocated worktree is not a per-task cwd: those steps are built
+		// with the run-level cwd and bound at spawn time by the runner, so they
+		// pass here and are checked again there.
+		const forkCwdReason = forkLaunchCwdReason({
+			forked: params.forked === true && (params.forkedAgents === undefined || params.forkedAgents.includes(s.agent)),
+			childCwd: stepCwd,
+			parentCwd: ctx.cwd,
+			...(s.expectedWorktreeRoot !== undefined ? { expectedWorktreeRoot: s.expectedWorktreeRoot } : {}),
+		});
+		if (forkCwdReason) throw new AsyncStartValidationError(forkCwdReason);
 		const instructionCwd = behaviorCwd ?? stepCwd;
 		let behavior = suppressProgressForReadOnlyTask(resolvedBehavior ?? resolveStepBehavior(a, buildStepOverrides(s), chainSkills), s.task, originalTask);
 		const inheritedRelativeParallelOutput = parallelOutputNamespace && s.output === undefined && typeof behavior.output === "string" && !path.isAbsolute(behavior.output);
