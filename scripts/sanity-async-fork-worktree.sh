@@ -89,12 +89,19 @@ mkdir -p "$SESSIONS"
 # pi's exit status is not the assertion here: the JSONL stream is. A run that
 # hits a provider error still writes the events we inspect, so record the
 # status and keep the stream instead of aborting under `set -e`.
+# `continue_session` re-enters the same parent session: an async run is found by
+# the session that owns it (`status.sessionId`), so a fresh `pi` process cannot
+# resume it. Resume by the owning session id, not by `--continue`: the latter
+# picks the most recent session in the dir, and the child sessions live there
+# too.
 run_parent() {
-	local prompt="$1" out="$2"
+	local prompt="$1" out="$2" continue_session="${3:-0}"
+	local session_flag=()
+	[[ "$continue_session" == "1" ]] && session_flag=(--session "$PARENT_SESSION_ID")
 	(
 		cd "$REPO" || exit 1
 		PI_CODING_AGENT_DIR="$AGENT_DIR" \
-			pi --session-dir "$SESSIONS" --mode json \
+			pi --session-dir "$SESSIONS" --mode json "${session_flag[@]}" \
 			--extension "$RUNTIME" --model "$MODEL" -p "$prompt" 2>&1
 	) > "$out" || printf '\n[sanity] pi exited %s\n' "$?" >> "$out"
 }
@@ -111,6 +118,9 @@ grep -q '"tool_execution_end"' "$OUT1" || { tail -20 "$OUT1"; fail "parent never
 # `grep` exits 1 on no match, and under `set -e`/`pipefail` that would abort the
 # script silently instead of reaching the diagnostic below.
 RUN_ID="$( { grep -o '"asyncId":"[^"]*"' "$OUT1" || true; } | head -1 | cut -d'"' -f4)"
+# The parent session id is the run's owner; resume is scoped to it.
+PARENT_SESSION_ID="$( { grep -o '"type":"session","version":[0-9]*,"id":"[^"]*"' "$OUT1" || true; } | head -1 | sed 's/.*"id":"//; s/"$//')"
+[[ -n "$PARENT_SESSION_ID" ]] || fail "could not read the parent session id from the launch output"
 [[ -n "$RUN_ID" ]] || { tail -30 "$OUT1"; fail "no asyncId in the parent output"; }
 log "async run $RUN_ID"
 
@@ -181,4 +191,32 @@ if [[ -n "$RUN2" ]]; then
 fi
 log "PASS case 2"
 
-log "both cases passed against $RUNTIME"
+# --- Case 3: resuming that run is not refused -------------------------------
+# The first review of this fix found that revive could not see the worktree
+# binding, so a resume of a bound fork was refused with a message telling the
+# caller to use context: "fresh" for a child that already had a root.
+log "case 3: a bound fork resumes without being refused"
+OUT3="$ROOT/case3.jsonl"
+run_parent "Call the subagent tool exactly once and then report its result verbatim:
+{\"action\":\"resume\",\"id\":\"$RUN_ID\",\"message\":\"Report your exact process cwd again.\"}
+Do not do anything else." "$OUT3" 1
+
+python3 - "$OUT3" <<'PY' || { grep -o 'Fork context[^"]*' "$OUT3" | head -2; fail "the resume was refused or never reached the tool"; }
+import json, sys
+text = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        entry = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if entry.get("type") != "tool_execution_end":
+        continue
+    result = entry.get("result") or {}
+    text.append("".join(block.get("text", "") for block in (result.get("content") or []) if isinstance(block, dict)))
+joined = "\n".join(text)
+assert "Fork context cannot launch" not in joined, joined[:400]
+assert "Revived async subagent" in joined, joined[:400]
+PY
+log "PASS case 3"
+
+log "all cases passed against $RUNTIME"
