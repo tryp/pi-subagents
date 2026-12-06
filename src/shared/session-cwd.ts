@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * Dependency-free session-header cwd helpers.
@@ -18,17 +19,24 @@ interface SessionHeaderLine {
 	cwd?: string;
 }
 
+const HEADER_CHUNK_BYTES = 64 * 1024;
+
 function readFirstLine(sessionFile: string): string {
-	const buffer = Buffer.allocUnsafe(64 * 1024);
+	const buffer = Buffer.allocUnsafe(HEADER_CHUNK_BYTES);
+	// A chunk boundary can land inside a multi-byte character, and this header
+	// is written back verbatim: decoding chunk by chunk without a streaming
+	// decoder would turn the split character into U+FFFD and persist it.
+	const decoder = new StringDecoder("utf8");
 	const fd = fs.openSync(sessionFile, "r");
 	let text = "";
 	try {
 		for (; ;) {
 			const read = fs.readSync(fd, buffer, 0, buffer.length, null);
 			if (read <= 0) break;
-			text += buffer.subarray(0, read).toString("utf-8");
+			text += decoder.write(buffer.subarray(0, read));
 			if (text.includes("\n")) break;
 		}
+		text += decoder.end();
 	} finally {
 		fs.closeSync(fd);
 	}

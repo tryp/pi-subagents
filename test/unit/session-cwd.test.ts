@@ -56,6 +56,31 @@ describe("session header cwd", () => {
 		}
 	});
 
+	it("preserves a multi-byte character that straddles the read chunk boundary", () => {
+		// The header is written back verbatim, so a decoder that splits a
+		// character at the 64 KiB boundary would persist U+FFFD into the child's
+		// session. Place a 4-byte emoji so the boundary falls inside it.
+		const { dir, file } = tempSessionDir();
+		try {
+			const prefix = '{"type":"session","cwd":"/parent","pad":"';
+			const pad = "x".repeat(65_533 - prefix.length);
+			const headerLine = `${prefix}${pad}😀"}`;
+			const bytes = Buffer.byteLength(headerLine);
+			const emojiStart = Buffer.byteLength(prefix + pad);
+			assert.ok(emojiStart < 65_536 && 65_536 < emojiStart + 4, "the emoji must straddle the chunk boundary");
+			fs.writeFileSync(file, `${headerLine}\n${JSON.stringify({ type: "custom", customType: "x" })}\n`, "utf-8");
+
+			setForkedSessionCwd(file, "/worktrees/lane-a");
+
+			const parsed = JSON.parse(fs.readFileSync(file, "utf-8").split("\n")[0]!);
+			assert.equal(parsed.cwd, "/worktrees/lane-a");
+			assert.ok(parsed.pad.endsWith("😀"), "the straddling character must survive the rewrite");
+			assert.equal(Buffer.byteLength(JSON.stringify(parsed)), bytes + Buffer.byteLength('"/worktrees/lane-a"') - Buffer.byteLength('"/parent"'));
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("rewrites only the header and leaves every other line byte-identical", () => {
 		const { dir, file } = tempSessionDir();
 		try {
