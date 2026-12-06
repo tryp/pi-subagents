@@ -118,6 +118,6 @@ describe("async runner import graph", () => {
 		const source = stripComments(fs.readFileSync(sessionCwd, "utf-8"));
 		assert.doesNotMatch(source, /@earendil-works\//, "session-cwd.ts must not import the SDK");
 		assert.match(source, /export function bindForkedSessionToAssignedWorktree/);
-		assert.match(source, /export function readSessionHeaderCwd/);
+		assert.match(source, /export function readSessionHeader\b/);
 	});
 });

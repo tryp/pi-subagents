@@ -272,6 +272,67 @@ describe("async resume lookup", () => {
 		}
 	});
 
+	it("carries the persisted worktree binding into a revived forked child's target", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-binding-"));
+		try {
+			const asyncRoot = path.join(root, "runs");
+			const asyncDir = path.join(asyncRoot, "run-bound");
+			const resultsDir = path.join(root, "results");
+			const worktree = path.join(root, "repo", "tmp", "agent-worktrees", "lane-a");
+			fs.mkdirSync(worktree, { recursive: true });
+			const sessionFile = path.join(root, "fork-child.jsonl");
+			fs.writeFileSync(sessionFile, `${JSON.stringify({
+				type: "session", version: 3, id: "fork-child", timestamp: "2026-12-06T00:00:00.000Z",
+				cwd: worktree, parentSession: path.join(root, "parent.jsonl"),
+			})}\n`, "utf-8");
+			writeJson(path.join(asyncDir, "status.json"), {
+				runId: "run-bound", mode: "single", state: "paused", startedAt: 100, lastUpdate: 200, cwd: worktree,
+				steps: [{ agent: "worker", status: "paused", sessionFile }],
+			});
+			writeJson(path.join(asyncDir, "recovery-descriptor.json"), {
+				version: 1, sourceRunId: "run-bound", agent: "worker", cwd: worktree, systemPromptMode: "replace",
+				inheritProjectContext: false, inheritSkills: false, outputMode: "inline", maxSubagentDepth: 2, share: false,
+				sessionFile, worktreeRoot: worktree, allowCrossProjectWrites: true,
+			});
+
+			const target = resolveAsyncResumeTarget({ id: "run-bound" }, { asyncDirRoot: asyncRoot, resultsDir });
+
+			assert.equal(target.kind, "revive");
+			// Without these a resume of a bound fork is refused by the runner: the
+			// descriptor is the only place revive can learn the binding.
+			assert.equal(target.recoveryDescriptor?.worktreeRoot, worktree);
+			assert.equal(target.recoveryDescriptor?.allowCrossProjectWrites, true);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects a descriptor whose worktree binding is not a usable path", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-binding-bad-"));
+		try {
+			const asyncRoot = path.join(root, "runs");
+			const asyncDir = path.join(asyncRoot, "run-bad-binding");
+			const resultsDir = path.join(root, "results");
+			const sessionFile = path.join(root, "session.jsonl");
+			fs.writeFileSync(sessionFile, "", "utf-8");
+			writeJson(path.join(asyncDir, "status.json"), {
+				runId: "run-bad-binding", mode: "single", state: "paused", startedAt: 100, lastUpdate: 200, cwd: root,
+				steps: [{ agent: "worker", status: "paused", sessionFile }],
+			});
+			const descriptor = {
+				version: 1, sourceRunId: "run-bad-binding", agent: "worker", cwd: root, systemPromptMode: "replace",
+				inheritProjectContext: false, inheritSkills: false, outputMode: "inline", maxSubagentDepth: 2, share: false,
+			};
+			writeJson(path.join(asyncDir, "recovery-descriptor.json"), { ...descriptor, worktreeRoot: "   " });
+			assert.throws(() => resolveAsyncResumeTarget({ id: "run-bad-binding" }, { asyncDirRoot: asyncRoot, resultsDir }), /worktreeRoot must be a non-empty string/);
+
+			writeJson(path.join(asyncDir, "recovery-descriptor.json"), { ...descriptor, allowCrossProjectWrites: "yes" });
+			assert.throws(() => resolveAsyncResumeTarget({ id: "run-bad-binding" }, { asyncDirRoot: asyncRoot, resultsDir }), /allowCrossProjectWrites must be a boolean/);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("rejects unknown, cross-run, and wrong-agent recovery descriptors", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-resume-descriptor-"));
 		try {

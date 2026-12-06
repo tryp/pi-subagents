@@ -726,6 +726,72 @@ describe("intercom result delivery cutover", { skip: !available ? "executor not 
 		}
 	});
 
+	it("revives a bound forked child with its worktree binding intact", async () => {
+		// The reviewer-visible regression this guards: the runner refuses a fork
+		// whose header names a worktree it is not licensed to enter, and the
+		// descriptor is the only place revive can learn that licence. Without the
+		// forwarding, resuming a worktree-bound fork fails with a message telling
+		// the caller to use context: "fresh" for a child that already had a root.
+		mockPi.onCall({ output: "revived bound child" });
+		const runId = `resume-bound-fork-${Date.now()}`;
+		const asyncDir = path.join(ASYNC_DIR, runId);
+		const worktree = path.join(tempDir, "repo", "tmp", "agent-worktrees", "lane-a");
+		fs.mkdirSync(worktree, { recursive: true });
+		const sessionFile = path.join(tempDir, "bound-fork-child.jsonl");
+		fs.writeFileSync(sessionFile, `${JSON.stringify({
+			type: "session",
+			version: 3,
+			id: "bound-fork-child",
+			timestamp: "2026-12-06T00:00:00.000Z",
+			cwd: worktree,
+			parentSession: path.join(tempDir, "parent.jsonl"),
+		})}\n`, "utf-8");
+		let revivedId: string | undefined;
+		try {
+			fs.mkdirSync(asyncDir, { recursive: true });
+			// The run-level cwd is the parent checkout; the child's step cwd was the
+			// worktree, which only the header and the descriptor still know.
+			fs.writeFileSync(path.join(asyncDir, "status.json"), JSON.stringify({
+				runId, sessionId: "session-123", mode: "single", state: "paused", startedAt: 100, lastUpdate: 200, cwd: tempDir,
+				steps: [{ agent: "worker", status: "paused", sessionFile }],
+			}, null, 2), "utf-8");
+			fs.writeFileSync(path.join(asyncDir, "recovery-descriptor.json"), JSON.stringify({
+				version: 1, sourceRunId: runId, agent: "worker", cwd: tempDir,
+				sessionFile, worktreeRoot: worktree, allowCrossProjectWrites: true,
+				systemPromptMode: "replace", inheritProjectContext: false, inheritSkills: false,
+				outputMode: "inline", maxSubagentDepth: 2, share: false,
+			}, null, 2), "utf-8");
+			const { executor } = makeExecutor();
+
+			const result = await executor.execute(
+				"resume-bound-fork",
+				{ action: "resume", id: runId, message: "Continue." },
+				new AbortController().signal,
+				undefined,
+				makeMinimalCtx(tempDir),
+			);
+
+			assert.equal(result.isError, undefined, String(result.content[0]?.text ?? ""));
+			assert.doesNotMatch(result.content[0]?.text ?? "", /Fork context cannot launch/, "a bound fork must not be refused on resume");
+			revivedId = result.details.asyncId;
+			assert.ok(revivedId);
+			await waitForFile(path.join(RESULTS_DIR, `${revivedId}.json`));
+			// The revived child must run in the worktree its header names. Assert on
+			// what the child process was spawned in, not on the header alone: the
+			// header is already correct before any rebinding, so a header-only
+			// assertion passes with or without the forwarding.
+			const args = await readMockCallArgs(0);
+			const sessionIndex = args.indexOf("--session");
+			assert.equal(args[sessionIndex + 1], sessionFile);
+			const status = JSON.parse(fs.readFileSync(path.join(ASYNC_DIR, revivedId, "status.json"), "utf-8"));
+			assert.equal(status.cwd, worktree, "the revived child must spawn in its bound worktree, not the run cwd");
+			const header = JSON.parse(fs.readFileSync(sessionFile, "utf-8").split("\n")[0]!);
+			assert.equal(header.cwd, worktree);
+		} finally {
+			fs.rmSync(asyncDir, { recursive: true, force: true });
+		}
+	});
+
 	it("rejects concurrent direct revival of the same completed async session and releases ownership", async () => {
 		const releasePath = path.join(tempDir, "release-async-revival");
 		mockPi.onCall({ waitForPath: releasePath, output: "first revived answer" });

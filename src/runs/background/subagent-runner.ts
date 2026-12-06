@@ -65,7 +65,7 @@ import {
 	Semaphore,
 } from "../shared/parallel-utils.ts";
 import { applyThinkingSuffix, buildPiArgs, cleanupTempDir } from "../shared/pi-args.ts";
-import { bindForkedSessionToAssignedWorktree, readSessionHeaderCwd } from "../../shared/session-cwd.ts";
+import { bindForkedSessionToAssignedWorktree, readSessionHeader } from "../../shared/session-cwd.ts";
 import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
 import { RLIMITS_ENV, decodeRlimitsEnv, resourceLimitExceededMessage, resourceLimitKindForSignal } from "../shared/rlimits.ts";
 import { outputEntryFromAsyncResult, resolveOutputReferences } from "../shared/chain-outputs.ts";
@@ -1105,13 +1105,18 @@ async function runSingleStep(
 	// cannot report because the supervisor channel is a tool too. Refuse the
 	// step here, before spawning, from the header itself: revival reconstructs
 	// single steps from a descriptor that carries no fork flag.
+	//
+	// `parentSession` decides fork-ness. Every async child has a session file,
+	// and a fresh child's header names its own per-step cwd, so "a header
+	// exists" would classify revived fresh children in a worktree as unbound
+	// forks and refuse them.
 	const assignedCwd = step.expectedWorktreeRoot ?? ctx.expectedWorktreeCwd;
-	const headerCwd = readSessionHeaderCwd(step.sessionFile);
-	if (headerCwd !== undefined) {
+	const header = readSessionHeader(step.sessionFile);
+	if (header?.forked) {
 		const forkRefusal = forkLaunchCwdReason({
 			forked: true,
 			childCwd: step.cwd ?? ctx.cwd,
-			parentCwd: headerCwd,
+			parentCwd: header.cwd ?? ctx.cwd,
 			...(assignedCwd !== undefined ? { expectedWorktreeRoot: assignedCwd } : {}),
 		});
 		if (forkRefusal) {

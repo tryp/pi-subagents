@@ -14,9 +14,11 @@ import { StringDecoder } from "node:string_decoder";
  * it. `test/unit/runner-import-graph.test.ts` enforces that property.
  */
 
-interface SessionHeaderLine {
+export interface SessionHeaderLine {
 	type?: string;
 	cwd?: string;
+	/** Present only on a session branched from another one -- i.e. a fork. */
+	parentSession?: string;
 }
 
 const HEADER_CHUNK_BYTES = 64 * 1024;
@@ -43,7 +45,7 @@ function readFirstLine(sessionFile: string): string {
 	return text.split("\n", 1)[0] ?? "";
 }
 
-function readSessionHeader(sessionFile: string): SessionHeaderLine {
+export function readSessionHeaderLine(sessionFile: string): SessionHeaderLine {
 	const line = readFirstLine(sessionFile);
 	if (!line.trim()) throw new Error(`Forked session has no session header: ${sessionFile}`);
 	try {
@@ -54,16 +56,28 @@ function readSessionHeader(sessionFile: string): SessionHeaderLine {
 }
 
 /**
- * The cwd a session's tool calls resolve against, or undefined when the file
- * is missing or its first line is not a session header. Only the header is
- * read, so this is cheap enough for a launch-time check.
+ * Whether a session file is a fork of another session, and which cwd its tool
+ * calls resolve against.
+ *
+ * `parentSession` is the discriminator, not "the file exists": every async
+ * child gets a session file whether or not it forks, and a fresh child's
+ * header names its own launch cwd. Treating existence as fork-ness would make
+ * a revived fresh child in a per-step cwd look like an unbound fork.
  */
-export function readSessionHeaderCwd(sessionFile: string | undefined): string | undefined {
+export interface SessionHeaderInfo {
+	forked: boolean;
+	cwd?: string;
+}
+
+export function readSessionHeader(sessionFile: string | undefined): SessionHeaderInfo | undefined {
 	if (!sessionFile || !fs.existsSync(sessionFile)) return undefined;
 	try {
-		const header = readSessionHeader(sessionFile);
+		const header = readSessionHeaderLine(sessionFile);
 		if (header.type !== "session") return undefined;
-		return typeof header.cwd === "string" && header.cwd.length > 0 ? header.cwd : undefined;
+		return {
+			forked: typeof header.parentSession === "string" && header.parentSession.length > 0,
+			...(typeof header.cwd === "string" && header.cwd.length > 0 ? { cwd: header.cwd } : {}),
+		};
 	} catch {
 		return undefined;
 	}
@@ -77,15 +91,29 @@ export function readSessionHeaderCwd(sessionFile: string | undefined): string | 
  */
 export function setForkedSessionCwd(sessionFile: string, cwd: string): void {
 	if (!fs.existsSync(sessionFile)) return;
-	const header = readSessionHeader(sessionFile);
+	const contents = fs.readFileSync(sessionFile, "utf-8");
+	const newline = contents.indexOf("\n");
+	// A header-only file (no trailing newline) is still a valid session prefix;
+	// rewrite the header and leave the file without one, as it was.
+	const headerText = newline === -1 ? contents : contents.slice(0, newline);
+	const rest = newline === -1 ? undefined : contents.slice(newline + 1);
+	let header: SessionHeaderLine;
+	if (!headerText.trim()) throw new Error(`Forked session has no session header: ${sessionFile}`);
+	try {
+		header = JSON.parse(headerText) as SessionHeaderLine;
+	} catch (error) {
+		throw new Error(`Unable to inspect forked session ${sessionFile}: invalid JSONL header: ${(error as Error).message}`, { cause: error });
+	}
 	if (header.type !== "session") throw new Error(`Forked session has no session header: ${sessionFile}`);
 	const resolved = path.resolve(cwd);
 	if (header.cwd !== undefined && path.resolve(header.cwd) === resolved) return; // already bound
-	const contents = fs.readFileSync(sessionFile, "utf-8");
-	const newline = contents.indexOf("\n");
-	if (newline === -1) throw new Error(`Forked session has no transcript after its header: ${sessionFile}`);
-	const rest = contents.slice(newline + 1);
-	const rewritten = `${JSON.stringify({ ...header, cwd: resolved })}\n${rest}`;
+	const rewritten = rest === undefined
+		? JSON.stringify({ ...header, cwd: resolved })
+		: `${JSON.stringify({ ...header, cwd: resolved })}\n${rest}`;
+	// Same-directory temp file + rename, so a crash or a full disk cannot leave a
+	// truncated session. The rename replaces the inode; nothing holds an append
+	// handle to this file at this point (the bind runs before pi opens it), and
+	// that ordering is what the caller guarantees.
 	const tempPath = path.join(path.dirname(sessionFile), `.${path.basename(sessionFile)}.${process.pid}.${Date.now()}.tmp`);
 	try {
 		fs.writeFileSync(tempPath, rewritten, { mode: 0o600 });

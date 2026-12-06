@@ -45,6 +45,7 @@ import { ChainOutputValidationError, validateChainOutputBindingsWithContext } fr
 import { acceptanceInputFromResolved, validateExecutionAcceptance } from "../shared/acceptance.ts";
 import { createForkContextResolver, forkedChildRequiresThinkingOff } from "../../shared/fork-context.ts";
 import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
+import { readSessionHeaderLine } from "../../shared/session-cwd.ts";
 import { resolveCurrentSessionId } from "../../shared/session-identity.ts";
 import { applyIntercomBridgeToAgent, INTERCOM_BRIDGE_MARKER, resolveIntercomBridge, resolveIntercomSessionTarget, resolveSubagentIntercomTarget, type IntercomBridgeState } from "../../intercom/intercom-bridge.ts";
 import { formatControlIntercomMessage, formatControlNoticeMessage, resolveControlConfig, shouldNotifyControlEvent } from "../shared/subagent-control.ts";
@@ -1315,6 +1316,17 @@ async function resumeAsyncRun(input: {
 	const artifactsDir = recoveryDescriptor?.artifactsDir ?? getArtifactsDir(parentSessionFile, effectiveCwd);
 	const availableModels = input.ctx.modelRegistry.getAvailable().map(toModelInfo);
 	// Resume reuses the source run's persisted model choice; the sticky default only affects new launches.
+	// A revived forked child keeps the worktree binding it was launched with.
+	// Without it the runner sees a fork whose header names a worktree it is not
+	// licensed to enter and refuses the resume; and without the binding the
+	// child's guard would be armed against a root nothing rebinds. The binding
+	// is the worktree's own cwd, which is where the child ran, so the same value
+	// is used for both fields the runner consults.
+	const revivedForkBinding = recoveryDescriptor?.sessionFile
+		&& readSessionHeaderLine(recoveryDescriptor.sessionFile).parentSession !== undefined
+		&& recoveryDescriptor.worktreeRoot !== undefined
+		? recoveryDescriptor.worktreeRoot
+		: undefined;
 	const result = executeAsyncSingle(runId, {
 		agent: target.agent,
 		task: buildRevivedAsyncTask(target, followUp),
@@ -1332,6 +1344,17 @@ async function resumeAsyncRun(input: {
 			interactive: input.ctx.hasUI,
 		},
 		cwd: effectiveCwd,
+		// A revived bound fork must run where its header says it ran. The status
+		// file records the run-level cwd, so a chain step with a per-step
+		// worktree would otherwise resume in the parent checkout while its header
+		// still names the worktree -- the inverse of the original bug.
+		...(revivedForkBinding !== undefined
+			? {
+					cwd: revivedForkBinding,
+					expectedWorktreeRoot: revivedForkBinding,
+					allowCrossProjectWrites: recoveryDescriptor?.allowCrossProjectWrites,
+				}
+			: {}),
 		maxOutput: input.params.maxOutput ?? recoveryDescriptor?.maxOutput,
 		artifactsDir,
 		artifactConfig,

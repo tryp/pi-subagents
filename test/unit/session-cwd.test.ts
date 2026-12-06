@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import {
 	bindForkedSessionToAssignedWorktree,
-	readSessionHeaderCwd,
+	readSessionHeader,
 	setForkedSessionCwd,
 } from "../../src/shared/session-cwd.ts";
 import { forkLaunchCwdReason } from "../../src/runs/shared/fork-launch.ts";
@@ -31,15 +31,34 @@ function tempSessionDir(): { dir: string; file: string } {
 }
 
 describe("session header cwd", () => {
-	it("reads the header cwd and reports a missing or non-session file as unknown", () => {
+	it("reads the header cwd and fork flag, and reports a missing or non-session file as unknown", () => {
 		const { dir, file } = tempSessionDir();
 		try {
 			writeSession(file, "/parent");
-			assert.equal(readSessionHeaderCwd(file), "/parent");
-			assert.equal(readSessionHeaderCwd(path.join(dir, "absent.jsonl")), undefined);
-			assert.equal(readSessionHeaderCwd(undefined), undefined);
+			assert.deepEqual(readSessionHeader(file), { forked: false, cwd: "/parent" });
+			writeSession(file, "/parent", [], "/parent-parent.jsonl");
+			assert.deepEqual(readSessionHeader(file), { forked: true, cwd: "/parent" });
+			assert.equal(readSessionHeader(path.join(dir, "absent.jsonl")), undefined);
+			assert.equal(readSessionHeader(undefined), undefined);
 			fs.writeFileSync(path.join(dir, "not-a-session.jsonl"), `${JSON.stringify({ type: "message" })}\n`);
-			assert.equal(readSessionHeaderCwd(path.join(dir, "not-a-session.jsonl")), undefined);
+			assert.equal(readSessionHeader(path.join(dir, "not-a-session.jsonl")), undefined);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not mistake a fresh child's own-cwd header for a fork", () => {
+		// Every async child has a session file; only a branched one carries a
+		// parent. A fresh child launched in a per-step worktree has a header cwd
+		// that differs from the run's, which is exactly the shape a revived child
+		// presents -- so this is the discriminator that keeps revive working.
+		const { dir, file } = tempSessionDir();
+		try {
+			writeSession(file, "/repo/wt");
+			const header = readSessionHeader(file);
+			assert.ok(header);
+			assert.equal(header.forked, false);
+			assert.equal(header.cwd, "/repo/wt");
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
@@ -50,7 +69,7 @@ describe("session header cwd", () => {
 		try {
 			const longCwd = `/parent/${"d".repeat(80 * 1024)}`;
 			writeSession(file, longCwd);
-			assert.equal(readSessionHeaderCwd(file), longCwd);
+			assert.equal(readSessionHeader(file)?.cwd, longCwd);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
@@ -101,6 +120,21 @@ describe("session header cwd", () => {
 		}
 	});
 
+	it("rewrites a header-only session without inventing a trailing newline", () => {
+		// A session file can hold only its header. Refusing that shape would make
+		// a legitimate fork unbindable; the rewrite must preserve the exact shape.
+		const { dir, file } = tempSessionDir();
+		try {
+			fs.writeFileSync(file, header("/parent"), "utf-8");
+			setForkedSessionCwd(file, "/worktrees/lane-a");
+			const written = fs.readFileSync(file, "utf-8");
+			assert.equal(written.endsWith("\n"), false, "no newline may be added to a header-only file");
+			assert.equal(JSON.parse(written).cwd, "/worktrees/lane-a");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("is a no-op when the header already names the target", () => {
 		const { dir, file } = tempSessionDir();
 		try {
@@ -144,7 +178,7 @@ describe("session header cwd", () => {
 		try {
 			writeSession(file, "/parent");
 			assert.equal(bindForkedSessionToAssignedWorktree({ sessionFile: file }), undefined);
-			assert.equal(readSessionHeaderCwd(file), "/parent");
+			assert.equal(readSessionHeader(file)?.cwd, "/parent");
 
 			const root = path.join(dir, "worktrees", "lane-a");
 			const nested = path.join(root, "pkg");
@@ -152,7 +186,7 @@ describe("session header cwd", () => {
 				bindForkedSessionToAssignedWorktree({ sessionFile: file, expectedWorktreeRoot: root, expectedWorktreeCwd: nested }),
 				root,
 			);
-			assert.equal(readSessionHeaderCwd(file), root);
+			assert.equal(readSessionHeader(file)?.cwd, root);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}

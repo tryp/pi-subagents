@@ -321,6 +321,9 @@ export interface SteeringRecoveryDescriptor {
 	agent: string;
 	sessionFile?: string;
 	cwd: string;
+	/** Worktree root this child was bound to, so a resume keeps the binding. */
+	worktreeRoot?: string;
+	allowCrossProjectWrites?: boolean;
 	model?: string;
 	fallbackModels?: string[];
 	thinking?: string;

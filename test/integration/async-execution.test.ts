@@ -2435,6 +2435,8 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			toolBudget: { hard: 10, soft: 8, block: ["read"] },
 			controlConfig: resolveControlConfig(undefined, { enabled: true, activeNoticeAfterTurns: 2, notifyOn: ["needs_attention"], notifyChannels: ["event"] }),
 			maxOutput: { bytes: 4096, lines: 100 },
+			expectedWorktreeRoot: path.join(tempDir, "worktree"),
+			allowCrossProjectWrites: true,
 		});
 
 		assert.equal(run.details.asyncId, id);
@@ -2462,6 +2464,11 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		assert.equal(descriptor.model, "openai/gpt-5-mini:high");
 		assert.deepEqual(descriptor.fallbackModels, ["anthropic/claude-sonnet-4:low"]);
 		assert.equal(descriptor.cwd, tempDir);
+		// Revive rebuilds the step from this descriptor and re-derives nothing, so
+		// the worktree binding has to be persisted here or a resume loses it and
+		// the runner preflight refuses a fork it cannot license.
+		assert.equal(descriptor.worktreeRoot, path.join(tempDir, "worktree"));
+		assert.equal(descriptor.allowCrossProjectWrites, true);
 		assert.equal(descriptor.sessionDir, path.join(sessionRoot, `async-${id}`));
 		assert.equal(Object.hasOwn(descriptor, "task"), false);
 		if (process.platform !== "win32") assert.equal(fs.statSync(descriptorPath).mode & 0o777, 0o600);

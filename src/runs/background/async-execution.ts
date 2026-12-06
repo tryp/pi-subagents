@@ -1334,6 +1334,8 @@ export function executeAsyncSingle(
 		agent,
 		...(sessionFile ? { sessionFile } : {}),
 		cwd: runnerCwd,
+		...(params.expectedWorktreeRoot !== undefined ? { worktreeRoot: params.expectedWorktreeRoot } : {}),
+		...(params.allowCrossProjectWrites !== undefined ? { allowCrossProjectWrites: params.allowCrossProjectWrites } : {}),
 		...(model ? { model } : {}),
 		...(agentConfig.fallbackModels ? { fallbackModels: [...agentConfig.fallbackModels] } : {}),
 		...(effectiveThinking ? { thinking: resolveEffectiveThinking(model, effectiveThinking) } : {}),
