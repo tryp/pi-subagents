@@ -88,6 +88,7 @@ interface BuildPiArgsInput {
 	rlimits?: ResolvedRlimits;
 	childWatchdog?: ChildWatchdogConfig;
 	waitToolEnabled?: boolean;
+	acceptanceLevel?: string;
 	expectedWorktreeRoot?: string;
 	allowCrossProjectWrites?: boolean;
 }
@@ -204,6 +205,10 @@ export function buildPiArgs(input: BuildPiArgsInput): BuildPiArgsResult {
 	}
 
 	const env: Record<string, string | undefined> = {};
+	if (input.acceptanceLevel && input.acceptanceLevel !== "none") {
+		if (!tempDir) tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-"));
+		env.PI_SUBAGENT_ACCEPTANCE_REPORT_PATH = path.join(tempDir, "acceptance-report.json");
+	}
 	if (input.expectedWorktreeRoot !== undefined) {
 		if (!path.isAbsolute(input.expectedWorktreeRoot)) throw new Error("expectedWorktreeRoot must be a non-empty absolute Git worktree root");
 		env[EXPECTED_WORKTREE_ROOT_ENV] = path.resolve(input.expectedWorktreeRoot);

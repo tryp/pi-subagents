@@ -570,6 +570,7 @@ export interface ResolvedAcceptanceConfig {
 }
 
 export interface AcceptanceReport {
+	outcome?: "complete" | "blocked" | "premise-false" | "needs-decision" | "environment-block";
 	criteriaSatisfied?: Array<{
 		id?: string;
 		status: "satisfied" | "not-satisfied" | "not-applicable";

@@ -13,7 +13,8 @@ import {
 	type ChildToolDiagnostic,
 } from "./tool-availability.ts";
 import { TOOL_BUDGET_ENV, decodeToolBudgetEnv, shouldBlockToolForBudget, toolBudgetBlockedMessage, toolBudgetSoftNudge } from "./tool-budget.ts";
-import type { JsonSchemaObject, ResolvedToolBudget, SubagentState } from "../../shared/types.ts";
+import type { AcceptanceReport, JsonSchemaObject, ResolvedToolBudget, SubagentState } from "../../shared/types.ts";
+import { validateAcceptanceReport } from "./acceptance.ts";
 import { resolveCurrentSessionId } from "../../shared/session-identity.ts";
 import { resolveWatchPath } from "../../shared/utils.ts";
 import { registerChildWatchdog } from "../../watchdog/register-child.ts";
@@ -23,6 +24,27 @@ import { registerWaitTool } from "../background/wait-tool.ts";
 import { drainOutstandingWork } from "../background/auto-drain.ts";
 
 const SUBAGENT_INHERIT_PROJECT_CONTEXT_ENV = "PI_SUBAGENT_INHERIT_PROJECT_CONTEXT";
+export const ACCEPTANCE_REPORT_PATH_ENV = "PI_SUBAGENT_ACCEPTANCE_REPORT_PATH";
+
+export function registerAcceptanceReportTool(pi: ExtensionAPI, reportPath: string): void {
+	const registerTool = pi.registerTool as unknown as (tool: { name: string; label: string; description: string; parameters: unknown; execute: (_id: string, params: unknown) => Promise<unknown> }) => void;
+	registerTool({
+		name: "acceptance_report",
+		label: "Acceptance Report",
+		description: "Submit or replace the validated acceptance report for this step.",
+		parameters: { type: "object", additionalProperties: true },
+		async execute(_id: string, params: unknown) {
+			const validation = validateAcceptanceReport(params);
+			if (!validation.report) throw new Error(`Acceptance report validation failed:\n${validation.errors.join("\\n")}`);
+			fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+			const tempPath = `${reportPath}.${process.pid}.${Date.now()}.tmp`;
+			const replacing = fs.existsSync(reportPath);
+			fs.writeFileSync(tempPath, JSON.stringify(validation.report), { mode: 0o600 });
+			fs.renameSync(tempPath, reportPath);
+			return { content: [{ type: "text", text: replacing ? "Acceptance report replaced; the last valid report wins." : "Acceptance report saved." }] };
+		},
+	});
+}
 const SUBAGENT_INHERIT_SKILLS_ENV = "PI_SUBAGENT_INHERIT_SKILLS";
 export const SUBAGENT_INTERCOM_SESSION_NAME_ENV = "PI_SUBAGENT_INTERCOM_SESSION_NAME";
 
@@ -350,6 +372,8 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI): void {
 	// started with `--mode json -p` (see pi-args.ts), where hasUI is false and the
 	// parent-side gate in wait-tool.ts would drop the budget anyway.
 	if (typeof pi.registerTool === "function") registerWaitTool(pi, waitState, waitToolEnabled);
+	const acceptanceReportPath = process.env[ACCEPTANCE_REPORT_PATH_ENV]?.trim();
+	if (acceptanceReportPath && typeof pi.registerTool === "function") registerAcceptanceReportTool(pi, acceptanceReportPath);
 	let nativeSupervisorClientRegistered = false;
 	let nativeSupervisorFallbackRegistered = false;
 	const registerNativeSupervisorClientOnce = (): void => {

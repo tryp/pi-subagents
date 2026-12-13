@@ -870,7 +870,7 @@ function validateStringArrayField(errors: string[], value: unknown, pathLabel: s
 	}
 }
 
-function validateAcceptanceReport(value: unknown, pathLabel = ""): { report?: AcceptanceReport; errors: string[] } {
+export function validateAcceptanceReport(value: unknown, pathLabel = ""): { report?: AcceptanceReport; errors: string[] } {
 	const normalized = normalizeAcceptanceReportValue(value, pathLabel);
 	value = normalized.value;
 	pathLabel = normalized.pathLabel;
@@ -880,6 +880,9 @@ function validateAcceptanceReport(value: unknown, pathLabel = ""): { report?: Ac
 		return { errors };
 	}
 	const report = value as AcceptanceReport;
+	if (report.outcome !== undefined && !["complete", "blocked", "premise-false", "needs-decision", "environment-block"].includes(report.outcome)) {
+		pushTypeError(errors, pathFor(pathLabel, "outcome"), "one of complete, blocked, premise-false, needs-decision, environment-block", report.outcome);
+	}
 	if (report.criteriaSatisfied !== undefined) {
 		if (!Array.isArray(report.criteriaSatisfied)) {
 			pushTypeError(errors, pathFor(pathLabel, "criteriaSatisfied"), "array", report.criteriaSatisfied);
@@ -934,7 +937,8 @@ function validateAcceptanceReport(value: unknown, pathLabel = ""): { report?: Ac
 	if (report.manualNotes !== undefined && typeof report.manualNotes !== "string") pushTypeError(errors, pathFor(pathLabel, "manualNotes"), "string", report.manualNotes);
 	if (report.notes !== undefined && typeof report.notes !== "string") pushTypeError(errors, pathFor(pathLabel, "notes"), "string", report.notes);
 	if (errors.length > 0) return { errors };
-	const hasReportField = report.criteriaSatisfied !== undefined
+	const hasReportField = report.outcome !== undefined
+		|| report.criteriaSatisfied !== undefined
 		|| report.changedFiles !== undefined
 		|| report.testsAddedOrUpdated !== undefined
 		|| report.commandsRun !== undefined

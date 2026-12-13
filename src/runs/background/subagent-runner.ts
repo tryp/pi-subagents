@@ -1342,6 +1342,7 @@ async function runSingleStep(
 				rlimits: step.rlimits,
 				childWatchdog,
 				waitToolEnabled: step.waitToolEnabled,
+				acceptanceLevel: step.effectiveAcceptance?.level,
 				expectedWorktreeRoot: step.expectedWorktreeRoot ?? ctx.expectedWorktreeCwd,
 				allowCrossProjectWrites: step.allowCrossProjectWrites,
 			});
