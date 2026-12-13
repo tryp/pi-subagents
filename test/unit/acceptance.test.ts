@@ -673,7 +673,7 @@ describe("acceptance gates", () => {
 			assert.equal(blockers.reviewResult?.status, "blockers");
 
 			const unavailable = await evaluateAcceptance({ acceptance, output: report(), cwd });
-			assert.equal(unavailable.status, "rejected");
+			assert.equal(unavailable.status, "needs-review");
 			assert.equal(unavailable.reviewResult?.status, "needs-parent-decision");
 		} finally {
 			fs.rmSync(cwd, { recursive: true, force: true });
@@ -742,7 +742,8 @@ describe("acceptance gates", () => {
 			assert.equal(acceptance.level, "reviewed");
 
 			const ledger = await evaluateAcceptance({ acceptance, output: report(), cwd });
-			assert.equal(ledger.status, "rejected");
+			assert.equal(ledger.status, "needs-review");
+			assert.equal(ledger.runtimeChecks[0]?.id, "review:missing");
 			assert.equal(ledger.reviewResult?.status, "needs-parent-decision");
 			assert.match(acceptanceFailureMessage(ledger) ?? "", /review required/i);
 		} finally {

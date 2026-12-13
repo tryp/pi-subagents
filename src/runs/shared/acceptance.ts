@@ -1168,7 +1168,12 @@ export async function evaluateAcceptance(input: {
 		verifyRuns: [],
 	};
 	if (acceptance.level === "none") return ledger;
-	if (input.reportParseError) ledger.childReportParseError = input.reportParseError;
+	if (input.reportParseError) {
+		ledger.childReportParseError = `Failed to parse acceptance-report file: ${input.reportParseError}`;
+		ledger.runtimeChecks.push({ id: "attestation", status: "failed", message: ledger.childReportParseError });
+		ledger.status = "rejected";
+		return ledger;
+	}
 
 	const parsed = input.report
 		? (() => {
@@ -1185,6 +1190,13 @@ export async function evaluateAcceptance(input: {
 		ledger.childReportParseError = parsed.error;
 		ledger.runtimeChecks.push({ id: "attestation", status: "failed", message: parsed.error ?? "Structured acceptance report missing." });
 		ledger.status = "rejected";
+		return ledger;
+	}
+
+	const outcome = parsed.report.outcome ?? "complete";
+	if (outcome !== "complete") {
+		ledger.status = "stopped-outcome";
+		ledger.runtimeChecks.push({ id: `stop:${outcome}`, status: "info", message: `Child reported stop outcome: ${outcome}.` });
 		return ledger;
 	}
 
@@ -1232,7 +1244,10 @@ export async function evaluateAcceptance(input: {
 					rationale: "The run cannot be marked reviewed from child evidence alone.",
 				}],
 			};
-			if (acceptance.review === false || (acceptance.explicit && !optionalReview)) ledger.status = "rejected";
+			if (acceptance.review === false || (acceptance.explicit && !optionalReview)) {
+				ledger.status = "needs-review";
+				ledger.runtimeChecks.push({ id: "review:missing", status: "failed", message: "Reviewed acceptance requires an independent reviewer result." });
+			}
 		}
 	}
 
@@ -1254,7 +1269,7 @@ export function buildSkippedAcceptanceLedger(acceptance: ResolvedAcceptanceConfi
 }
 
 export function acceptanceFailureMessage(ledger: AcceptanceLedger): string | undefined {
-	if (ledger.status !== "rejected") return undefined;
+	if (ledger.status !== "rejected" && ledger.status !== "needs-review") return undefined;
 	const failedCheck = ledger.runtimeChecks.find((check) => check.status === "failed");
 	if (failedCheck) return `Acceptance rejected: ${failedCheck.message}`;
 	const failedVerify = ledger.verifyRuns.find((run) => run.status === "failed" || run.status === "timed-out");

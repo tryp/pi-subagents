@@ -592,7 +592,7 @@ export interface AcceptanceReport {
 	notes?: string;
 }
 
-export type AcceptanceRuntimeCheckStatus = "passed" | "failed" | "not-applicable";
+export type AcceptanceRuntimeCheckStatus = "passed" | "failed" | "not-applicable" | "info";
 
 export interface AcceptanceRuntimeCheck {
 	id: string;
@@ -630,7 +630,9 @@ export type AcceptanceLedgerStatus =
 	| "verified"
 	| "reviewed"
 	| "accepted"
-	| "rejected";
+	| "rejected"
+	| "stopped-outcome"
+	| "needs-review";
 
 export interface AcceptanceLedger {
 	status: AcceptanceLedgerStatus;

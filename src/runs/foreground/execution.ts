@@ -1185,7 +1185,8 @@ async function runSingleAttempt(
 		const note = turnBudgetSoftNote(result.turnBudget, result.turnBudget.wrapUpRequestedAtTurn ?? result.turnBudget.turnCount);
 		fullOutput = fullOutput.trim() ? `${note}\n\n${fullOutput}` : note;
 	}
-	const completionGuard = result.exitCode === 0 && !result.error && agent.completionGuard !== false
+	const reportedOutcome = readAcceptanceReportFile(acceptanceReportPath).report?.outcome;
+	const completionGuard = result.exitCode === 0 && !result.error && (reportedOutcome === undefined || reportedOutcome === "complete") && agent.completionGuard !== false
 		? evaluateCompletionMutationGuard({
 			agent: agent.name,
 			task: shared.originalTask ?? task,
