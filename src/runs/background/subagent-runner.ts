@@ -109,7 +109,7 @@ import {
 import { resolveEffectiveThinking } from "../../shared/model-info.ts";
 import { writeInitialProgressFile } from "../../shared/settings.ts";
 import { resolveSubagentIntercomTarget } from "../../intercom/intercom-bridge.ts";
-import { acceptanceFailureMessage, aggregateAcceptanceReport, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
+import { acceptanceFailureMessage, aggregateAcceptanceReport, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
 import { waitForImportedAsyncRoot } from "./chain-root-attachment.ts";
 import { appendRunnerStepsToStatus, consumeChainAppendRequests, countPendingChainAppendRequests } from "./chain-append.ts";
 import { appendTurnBudgetSystemPrompt, formatTurnBudgetOutput, initialTurnBudgetState, turnBudgetDecision, turnBudgetDeferredNote, turnBudgetDeferredState, turnBudgetExceededMessage, turnBudgetSoftNote, turnBudgetState } from "../shared/turn-budget.ts";
@@ -1270,6 +1270,7 @@ async function runSingleStep(
 	let turnBudget = ctx.turnBudget ? initialTurnBudgetState(ctx.turnBudget) : undefined;
 	let toolBudget = step.toolBudget ? initialToolBudgetState(step.toolBudget) : undefined;
 	let toolBudgetBlocked = false;
+	let acceptanceReportPath: string | undefined;
 
 	for (let index = 0; index < candidates.length; index++) {
 		if (ctx.timeoutSignal?.aborted || ctx.skipAcceptance?.()) break;
@@ -1348,6 +1349,7 @@ async function runSingleStep(
 			});
 			if (built.tempDir) attemptTempDirs.push(built.tempDir);
 			toolDiagnosticPath = built.toolDiagnosticPath;
+			acceptanceReportPath = built.acceptanceReportPath;
 			const result = await runPiStreaming(
 				built.args,
 				step.cwd ?? ctx.cwd,
@@ -1558,8 +1560,10 @@ async function runSingleStep(
 				? { content: childWrittenOutput, path: step.outputPath, authoritative: step.outputMode === "file-only" }
 				: undefined,
 			cwd: step.cwd ?? ctx.cwd,
-			signal: combinedAbortSignal([ctx.timeoutSignal, ctx.stopSignal]),
+			...(() => { const childReport = readAcceptanceReportFile(acceptanceReportPath); return { report: childReport.report, reportParseError: childReport.error }; })(),
+				signal: combinedAbortSignal([ctx.timeoutSignal, ctx.stopSignal]),
 			abortMessage: ctx.stopSignal?.aborted ? ctx.stopMessage ?? "Subagent stopped by user." : effectiveTimeoutMessage ?? "Subagent timed out.",
+				...(() => { const childReport = readAcceptanceReportFile(acceptanceReportPath); return { report: childReport.report, reportParseError: childReport.error }; })(),
 		})
 		: undefined;
 	const stoppedAfterAcceptance = finalResult?.stopped === true || ctx.stopSignal?.aborted === true;

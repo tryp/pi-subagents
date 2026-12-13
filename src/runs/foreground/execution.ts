@@ -79,7 +79,7 @@ import {
 	shouldEscalateMutatingFailures,
 	summarizeRecentMutatingFailures,
 } from "../shared/long-running-guard.ts";
-import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
+import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
 import { formatTurnBudgetPrompt, formatTurnBudgetOutput, initialTurnBudgetState, turnBudgetDecision, turnBudgetDeferredNote, turnBudgetDeferredState, turnBudgetExceededMessage, turnBudgetSoftNote, turnBudgetState } from "../shared/turn-budget.ts";
 import { initialToolBudgetState, toolBudgetState } from "../shared/tool-budget.ts";
 import { resolveWatchdogConfig } from "../../watchdog/settings.ts";
@@ -94,6 +94,7 @@ import {
 
 const artifactOutputByResult = new WeakMap<SingleResult, string>();
 const acceptanceOutputByResult = new WeakMap<SingleResult, string>();
+const acceptanceReportPathByResult = new WeakMap<SingleResult, string>();
 const RUNTIME_TASK_DIRECTIVE_POLICY = [
 	"## Runtime task directives",
 	"The runner may place per-run output-path and turn-budget directives after the task in the first user message. Treat those runtime directives as authoritative over conflicting defaults earlier in this prompt and follow them.",
@@ -205,6 +206,7 @@ async function runSingleAttempt(
 		attemptNotes: string[];
 		outputSnapshot?: SingleOutputSnapshot;
 		originalTask?: string;
+		acceptanceLevel?: string;
 	},
 ): Promise<SingleResult> {
 	bindForkedSessionToAssignedWorktree({
@@ -223,7 +225,7 @@ async function runSingleAttempt(
 			childIndex: options.index ?? 0,
 		})
 		: undefined;
-	const { args, env: sharedEnv, tempDir, toolDiagnosticPath } = buildPiArgs({
+	const { args, env: sharedEnv, tempDir, toolDiagnosticPath, acceptanceReportPath } = buildPiArgs({
 		baseArgs: ["--mode", "json", "-p"],
 		task,
 		sessionEnabled: shared.sessionEnabled,
@@ -262,6 +264,7 @@ async function runSingleAttempt(
 		rlimits: options.rlimits,
 		childWatchdog,
 		waitToolEnabled: options.waitToolEnabled,
+		acceptanceLevel: shared.acceptanceLevel,
 		expectedWorktreeRoot: options.expectedWorktreeRoot ?? options.expectedWorktreeCwd,
 		allowCrossProjectWrites: options.allowCrossProjectWrites,
 	});
@@ -1219,6 +1222,7 @@ async function runSingleAttempt(
 	}
 		artifactOutputByResult.set(result, fullOutput);
 		acceptanceOutputByResult.set(result, acceptanceOutput);
+		if (acceptanceReportPath) acceptanceReportPathByResult.set(result, acceptanceReportPath);
 	result.outputMode = options.outputMode ?? "inline";
 	result.finalOutput = options.outputMode === "file-only" && result.savedOutputPath && result.outputReference
 		? result.outputReference.message
@@ -1427,6 +1431,7 @@ export async function runSync(
 							? { content: childWrittenOutput, path: options.outputPath, authoritative: options.outputMode === "file-only" }
 							: undefined,
 						cwd: options.cwd ?? runtimeCwd,
+						...(() => { const childReport = readAcceptanceReportFile(acceptanceReportPathByResult.get(recoveredResult)); return { report: childReport.report, reportParseError: childReport.error }; })(),
 					});
 					const acceptanceFailure = acceptanceFailureMessage(recoveredResult.acceptance);
 					stripAcceptanceReportsFromMessages(recoveredResult.messages);
@@ -1467,6 +1472,7 @@ export async function runSync(
 			attemptNotes,
 			outputSnapshot,
 			originalTask: task,
+			acceptanceLevel: effectiveAcceptance.level,
 		});
 		const firstAttempt = await runAttempt(taskWithDirectives);
 		const recovery = await recoverAbortOnce<SingleResult>({
@@ -1605,6 +1611,7 @@ export async function runSync(
 				? { content: childWrittenOutput, path: options.outputPath, authoritative: options.outputMode === "file-only" }
 				: undefined,
 			cwd: options.cwd ?? runtimeCwd,
+			...(() => { const childReport = readAcceptanceReportFile(acceptanceReportPathByResult.get(result)); return { report: childReport.report, reportParseError: childReport.error }; })()
 		});
 	}
 	const acceptanceFailure = acceptanceFailureMessage(result.acceptance);

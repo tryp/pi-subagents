@@ -1129,6 +1129,17 @@ function runVerifyCommand(command: AcceptanceVerifyCommand, defaultCwd: string, 
 	});
 }
 
+export function readAcceptanceReportFile(filePath: string | undefined): { report?: AcceptanceReport; error?: string } {
+	if (!filePath || !fs.existsSync(filePath)) return {};
+	try {
+		const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+		const validation = validateAcceptanceReport(parsed);
+		return validation.report ? { report: validation.report } : { error: validation.errors.join("; ") };
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 export async function evaluateAcceptance(input: {
 	acceptance: ResolvedAcceptanceConfig;
 	output: string;
@@ -1141,6 +1152,7 @@ export async function evaluateAcceptance(input: {
 	 */
 	fileOutput?: { content: string; path: string; authoritative?: boolean };
 	report?: AcceptanceReport;
+	reportParseError?: string;
 	reviewResult?: AcceptanceReviewResult;
 	signal?: AbortSignal;
 	abortMessage?: string;
@@ -1156,6 +1168,7 @@ export async function evaluateAcceptance(input: {
 		verifyRuns: [],
 	};
 	if (acceptance.level === "none") return ledger;
+	if (input.reportParseError) ledger.childReportParseError = input.reportParseError;
 
 	const parsed = input.report
 		? (() => {

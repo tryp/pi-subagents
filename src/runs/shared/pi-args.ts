@@ -98,6 +98,7 @@ interface BuildPiArgsResult {
 	env: Record<string, string | undefined>;
 	tempDir?: string;
 	toolDiagnosticPath?: string;
+	acceptanceReportPath?: string;
 }
 
 function sanitizeSupervisorChannelSegment(value: string): string {
@@ -205,9 +206,11 @@ export function buildPiArgs(input: BuildPiArgsInput): BuildPiArgsResult {
 	}
 
 	const env: Record<string, string | undefined> = {};
+	let acceptanceReportPath: string | undefined;
 	if (input.acceptanceLevel && input.acceptanceLevel !== "none") {
 		if (!tempDir) tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-"));
-		env.PI_SUBAGENT_ACCEPTANCE_REPORT_PATH = path.join(tempDir, "acceptance-report.json");
+		acceptanceReportPath = path.join(tempDir, "acceptance-report.json");
+		env.PI_SUBAGENT_ACCEPTANCE_REPORT_PATH = acceptanceReportPath;
 	}
 	if (input.expectedWorktreeRoot !== undefined) {
 		if (!path.isAbsolute(input.expectedWorktreeRoot)) throw new Error("expectedWorktreeRoot must be a non-empty absolute Git worktree root");
@@ -313,7 +316,7 @@ export function buildPiArgs(input: BuildPiArgsInput): BuildPiArgsResult {
 
 	env[SUBAGENT_PARENT_SESSION_ENV] = input.parentSessionId ?? process.env[SUBAGENT_PARENT_SESSION_ENV] ?? "";
 
-	return { args, env, tempDir, toolDiagnosticPath };
+	return { args, env, tempDir, toolDiagnosticPath, acceptanceReportPath };
 }
 
 export const parseParentPathEnv = parseNestedPathEnv;
