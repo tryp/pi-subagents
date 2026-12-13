@@ -79,7 +79,7 @@ import {
 	shouldEscalateMutatingFailures,
 	summarizeRecentMutatingFailures,
 } from "../shared/long-running-guard.ts";
-import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, acceptanceOutcomeFromSources, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
+import { acceptanceFailureMessage, acceptanceFailsRun, buildSkippedAcceptanceLedger, isAcceptanceFailureStatus, evaluateAcceptance, formatAcceptancePrompt, acceptanceOutcomeFromSources, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
 import { formatTurnBudgetPrompt, formatTurnBudgetOutput, initialTurnBudgetState, turnBudgetDecision, turnBudgetDeferredNote, turnBudgetDeferredState, turnBudgetExceededMessage, turnBudgetSoftNote, turnBudgetState } from "../shared/turn-budget.ts";
 import { initialToolBudgetState, toolBudgetState } from "../shared/tool-budget.ts";
 import { resolveWatchdogConfig } from "../../watchdog/settings.ts";
@@ -1436,7 +1436,7 @@ export async function runSync(
 					});
 					const acceptanceFailure = acceptanceFailureMessage(recoveredResult.acceptance);
 					stripAcceptanceReportsFromMessages(recoveredResult.messages);
-					if (acceptanceFailure && recoveredResult.acceptance.explicit && recoveredResult.exitCode === 0) {
+					if (acceptanceFailure && acceptanceFailsRun(recoveredResult.acceptance) && recoveredResult.exitCode === 0) {
 						recoveredResult.exitCode = 1;
 						recoveredResult.error = recoveredResult.error ? `${recoveredResult.error}\n${acceptanceFailure}` : acceptanceFailure;
 						if (recoveredResult.progress) {
@@ -1489,7 +1489,7 @@ export async function runSync(
 				timedOut: attempt.timedOut,
 				toolBudgetExhausted: attempt.toolBudgetBlocked || attempt.turnBudgetExceeded,
 				structuredOutputFailed: false,
-				acceptanceFailed: attempt.acceptance?.status === "rejected",
+				acceptanceFailed: isAcceptanceFailureStatus(attempt.acceptance?.status),
 				currentTool: attempt.progress?.currentTool,
 				afterCompactionSettlement: attempt.afterCompactionSettlement,
 			}),
@@ -1617,7 +1617,7 @@ export async function runSync(
 	}
 	const acceptanceFailure = acceptanceFailureMessage(result.acceptance);
 	stripAcceptanceReportsFromMessages(result.messages);
-	if (acceptanceFailure && result.acceptance.explicit && result.exitCode === 0 && !result.detached && !result.interrupted && !result.timedOut) {
+	if (acceptanceFailure && acceptanceFailsRun(result.acceptance) && result.exitCode === 0 && !result.detached && !result.interrupted && !result.timedOut) {
 		result.exitCode = 1;
 		result.error = result.error ? `${result.error}\n${acceptanceFailure}` : acceptanceFailure;
 		if (result.progress) {

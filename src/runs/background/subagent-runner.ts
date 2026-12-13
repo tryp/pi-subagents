@@ -109,7 +109,7 @@ import {
 import { resolveEffectiveThinking } from "../../shared/model-info.ts";
 import { writeInitialProgressFile } from "../../shared/settings.ts";
 import { resolveSubagentIntercomTarget } from "../../intercom/intercom-bridge.ts";
-import { acceptanceFailureMessage, aggregateAcceptanceReport, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, acceptanceOutcomeFromSources, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
+import { acceptanceFailureMessage, acceptanceFailsRun, aggregateAcceptanceReport, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, isAcceptanceFailureStatus, acceptanceOutcomeFromSources, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
 import { waitForImportedAsyncRoot } from "./chain-root-attachment.ts";
 import { appendRunnerStepsToStatus, consumeChainAppendRequests, countPendingChainAppendRequests } from "./chain-append.ts";
 import { appendTurnBudgetSystemPrompt, formatTurnBudgetOutput, initialTurnBudgetState, turnBudgetDecision, turnBudgetDeferredNote, turnBudgetDeferredState, turnBudgetExceededMessage, turnBudgetSoftNote, turnBudgetState } from "../shared/turn-budget.ts";
@@ -1580,7 +1580,7 @@ async function runSingleStep(
 					: acceptance
 		: undefined;
 	const acceptanceFailure = effectiveAcceptance ? acceptanceFailureMessage(effectiveAcceptance) : undefined;
-	const acceptanceCanFailRun = acceptanceFailure && effectiveAcceptance?.explicit && (finalResult?.exitCode ?? 1) === 0 && !finalResult?.interrupted && !timedOutAfterAcceptance && !stoppedAfterAcceptance && !turnBudgetExceeded;
+	const acceptanceCanFailRun = acceptanceFailure && effectiveAcceptance && acceptanceFailsRun(effectiveAcceptance) && (finalResult?.exitCode ?? 1) === 0 && !finalResult?.interrupted && !timedOutAfterAcceptance && !stoppedAfterAcceptance && !turnBudgetExceeded;
 	const effectiveFinalExitCode = timedOutAfterAcceptance || stoppedAfterAcceptance || turnBudgetExceeded ? 1 : acceptanceCanFailRun ? 1 : finalResult?.exitCode ?? 1;
 	const effectiveFinalError = stoppedAfterAcceptance
 		? ctx.stopMessage ?? "Subagent stopped by user."
@@ -1686,7 +1686,7 @@ function effectiveLimitsFor(step: SubagentStep, config: SubagentRunConfig) {
 function acceptanceReasonFor(ledger: import("../../shared/types.ts").AcceptanceLedger | undefined): string | undefined {
 	if (!ledger) return undefined;
 	if (ledger.parentDecision?.reason) return ledger.parentDecision.reason;
-	if (ledger.status === "rejected") return acceptanceFailureMessage(ledger) ?? "Acceptance rejected.";
+	if (isAcceptanceFailureStatus(ledger.status)) return acceptanceFailureMessage(ledger) ?? "Acceptance rejected.";
 	if (ledger.status === "accepted" || ledger.status === "reviewed") return "Acceptance checks passed.";
 	return undefined;
 }
@@ -3306,7 +3306,7 @@ async function runSubagent(
 					output: pr.output,
 					error: pr.error,
 					protocolError: pr.protocolError,
-					success: pr.stopped !== true && pr.interrupted !== true && pr.exitCode === 0,
+					success: pr.stopped !== true && pr.interrupted !== true && pr.exitCode === 0 && pr.acceptance?.status !== "stopped-outcome",
 					exitCode: pr.interrupted === true ? 0 : pr.exitCode,
 					skipped: pr.skipped,
 					interrupted: pr.interrupted,
@@ -3362,9 +3362,10 @@ async function runSubagent(
 					const groupStopped = stopped || stopAbortController.signal.aborted;
 					const groupTimedOut = !groupStopped && (timedOut || timeoutAbortController.signal.aborted);
 					const effectiveGroupAcceptance = groupTimedOut || groupStopped ? undefined : groupAcceptance;
-					const groupAcceptanceFailure = effectiveDynamicGroupAcceptance.explicit && effectiveGroupAcceptance ? acceptanceFailureMessage(effectiveGroupAcceptance) : undefined;
+					const groupAcceptanceFailure = effectiveGroupAcceptance && acceptanceFailsRun(effectiveGroupAcceptance) ? acceptanceFailureMessage(effectiveGroupAcceptance) : undefined;
 					const groupError = groupStopped ? stopMessage : groupTimedOut ? timeoutMessage ?? "Subagent timed out." : groupAcceptanceFailure;
-					markDynamicGraphGroup(stepIndex, groupError ? groupStopped ? "stopped" : "failed" : "completed", groupError, effectiveGroupAcceptance);
+					const groupOutcomeStopped = effectiveGroupAcceptance?.status === "stopped-outcome";
+					markDynamicGraphGroup(stepIndex, groupError ? groupStopped ? "stopped" : "failed" : groupOutcomeStopped ? "stopped" : "completed", groupError ?? (groupOutcomeStopped ? acceptanceFailureMessage(effectiveGroupAcceptance!) : undefined), effectiveGroupAcceptance);
 					if (groupError) {
 						results.push({
 							agent: step.parallel.agent,
@@ -3689,7 +3690,7 @@ async function runSubagent(
 						output: pr.output,
 						error: pr.error,
 						protocolError: pr.protocolError,
-						success: pr.stopped !== true && pr.interrupted !== true && pr.exitCode === 0,
+						success: pr.stopped !== true && pr.interrupted !== true && pr.exitCode === 0 && pr.acceptance?.status !== "stopped-outcome",
 						exitCode: pr.interrupted === true ? 0 : pr.exitCode,
 						skipped: pr.skipped,
 						interrupted: pr.interrupted,
@@ -3742,7 +3743,7 @@ async function runSubagent(
 					ts: Date.now(),
 					runId: id,
 					stepIndex,
-					success: parallelResults.every((r) => r.exitCode === 0 || r.exitCode === -1),
+					success: parallelResults.every((r) => (r.exitCode === 0 || r.exitCode === -1) && r.acceptance?.status !== "stopped-outcome"),
 				}));
 
 				if (parallelResults.some((r) => r.exitCode !== 0 && r.exitCode !== -1)) {
@@ -3878,7 +3879,7 @@ async function runSubagent(
 				output: stopped || childStopped ? stopMessage : timedOut ? (timeoutMessage ?? "Subagent timed out.") : singleResult.output,
 				error: stopped || childStopped ? stopMessage : timedOut ? (timeoutMessage ?? "Subagent timed out.") : singleResult.error,
 				protocolError: singleResult.protocolError,
-				success: !stopped && !childStopped && !timedOut && singleResult.interrupted !== true && singleResult.exitCode === 0,
+				success: !stopped && !childStopped && !timedOut && singleResult.interrupted !== true && singleResult.exitCode === 0 && singleResult.acceptance?.status !== "stopped-outcome",
 				exitCode: stopped || childStopped ? 1 : timedOut ? 1 : singleResult.interrupted === true ? 0 : singleResult.exitCode,
 				sessionFile: singleResult.sessionFile,
 				intercomTarget: singleResult.intercomTarget,

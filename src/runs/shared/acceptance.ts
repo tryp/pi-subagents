@@ -8,6 +8,7 @@ import type {
 	AcceptanceEvidenceKind,
 	AcceptanceInput,
 	AcceptanceLedger,
+	AcceptanceLedgerStatus,
 	AcceptanceLevel,
 	AcceptanceReport,
 	AcceptanceRole,
@@ -1022,20 +1023,54 @@ function uniqueStrings(items: Array<string | undefined>): string[] {
 	return unique(items.map((item) => item?.trim()).filter((item): item is string => Boolean(item)));
 }
 
+const ACCEPTANCE_STATUS_DISPOSITION: Record<AcceptanceLedgerStatus, "accepted" | "stopped" | "failed" | "incomplete"> = {
+	"not-required": "accepted",
+	accepted: "accepted",
+	attested: "accepted",
+	checked: "accepted",
+	verified: "accepted",
+	reviewed: "accepted",
+	"stopped-outcome": "stopped",
+	pending: "incomplete",
+	claimed: "incomplete",
+	rejected: "failed",
+	"needs-review": "failed",
+};
+
+export function isAcceptanceFailureStatus(status: AcceptanceLedgerStatus | undefined): boolean {
+	return status !== undefined && ACCEPTANCE_STATUS_DISPOSITION[status] === "failed";
+}
+
+export function isAcceptanceAccepted(status: AcceptanceLedgerStatus | undefined): boolean {
+	return status !== undefined && ACCEPTANCE_STATUS_DISPOSITION[status] === "accepted";
+}
+
+export function acceptanceFailsRun(ledger: AcceptanceLedger): boolean {
+	return ledger.explicit && isAcceptanceFailureStatus(ledger.status);
+}
+
 export function aggregateAcceptanceReport(input: {
 	results: Array<Pick<SingleResult, "agent" | "acceptance" | "error" | "exitCode">>;
 	notes?: string;
 }): AcceptanceReport {
 	const childReports = input.results.map((result) => result.acceptance?.childReport).filter((report): report is AcceptanceReport => Boolean(report));
-	const blockers = input.results.filter((result) => result.exitCode !== 0 || result.acceptance?.status === "rejected");
-	const successfulChildren = input.results.length > 0 && blockers.length === 0;
+	const blockers = input.results.filter((result) => result.exitCode !== 0 || isAcceptanceFailureStatus(result.acceptance?.status));
+	const stoppedChildren = input.results.filter((result) => result.acceptance?.status === "stopped-outcome");
+	const successfulChildren = input.results.length > 0 && blockers.length === 0 && input.results.every((result) => result.exitCode === 0 && isAcceptanceAccepted(result.acceptance?.status));
+	const stoppedOutcomes: Array<NonNullable<AcceptanceReport["outcome"]>> = [...new Set(stoppedChildren
+		.map((result) => result.acceptance?.childReport?.outcome)
+		.filter((outcome): outcome is NonNullable<AcceptanceReport["outcome"]> => outcome !== undefined))];
+	const aggregateOutcome: AcceptanceReport["outcome"] = stoppedChildren.length > 0
+		? stoppedOutcomes.length === 1 ? stoppedOutcomes[0] : "blocked"
+		: "complete";
 	return {
+		outcome: aggregateOutcome,
 		criteriaSatisfied: [
 			{ id: "criterion-1", status: successfulChildren ? "satisfied" : "not-satisfied", evidence: successfulChildren ? `All ${input.results.length} dynamic child run(s) completed without child or acceptance blockers.` : "Dynamic fanout produced no accepted child evidence." },
 			{ id: "criterion-2", status: successfulChildren ? "satisfied" : "not-satisfied", evidence: successfulChildren ? "Collected child acceptance evidence for aggregate review." : "Dynamic fanout produced no aggregate review evidence." },
 			...input.results.map((result, index) => ({
 				id: `child-${index + 1}`,
-				status: result.exitCode === 0 && result.acceptance?.status !== "rejected" ? "satisfied" : "not-satisfied",
+				status: result.exitCode === 0 && isAcceptanceAccepted(result.acceptance?.status) ? "satisfied" as const : "not-satisfied" as const,
 				evidence: `${result.agent}: acceptance ${result.acceptance?.status ?? "unreported"}${result.error ? ` (${result.error})` : ""}`,
 			})),
 		],
@@ -1050,7 +1085,7 @@ export function aggregateAcceptanceReport(input: {
 		noStagedFiles: childReports.length > 0 && childReports.every((report) => report.noStagedFiles === true),
 		reviewFindings: uniqueStrings(childReports.flatMap((report) => report.reviewFindings ?? [])),
 		manualNotes: input.notes ?? `Aggregated acceptance evidence from ${input.results.length} dynamic fanout child run(s).`,
-		notes: input.notes,
+		notes: input.notes ?? (stoppedChildren.length > 0 ? `One or more children stopped (${stoppedOutcomes.join(", ") || "blocked"}); a parent decision is required.` : undefined),
 	};
 }
 
@@ -1202,6 +1237,15 @@ export async function evaluateAcceptance(input: {
 
 	const outcome = parsed.report.outcome ?? "complete";
 	if (outcome !== "complete") {
+		const stopHasEvidence = Boolean(parsed.report.notes?.trim())
+			|| (parsed.report.residualRisks?.some((risk) => risk.trim()) ?? false)
+			|| (parsed.report.criteriaSatisfied?.some((criterion) => criterion.evidence.trim()) ?? false);
+		if (!stopHasEvidence) {
+			const message = `Stop outcome '${outcome}' carried no evidence; explain the stop with notes, residualRisks, or criterion evidence.`;
+			ledger.runtimeChecks.push({ id: `stop:${outcome}`, status: "failed", message });
+			ledger.status = "rejected";
+			return ledger;
+		}
 		ledger.status = "stopped-outcome";
 		ledger.runtimeChecks.push({ id: `stop:${outcome}`, status: "info", message: `Child reported stop outcome: ${outcome}.` });
 		return ledger;
@@ -1273,6 +1317,10 @@ export function buildSkippedAcceptanceLedger(acceptance: ResolvedAcceptanceConfi
 }
 
 export function acceptanceFailureMessage(ledger: AcceptanceLedger): string | undefined {
+	if (ledger.status === "stopped-outcome") {
+		const outcome = ledger.childReport?.outcome ?? "blocked";
+		return `Child reported stop outcome '${outcome}'; a parent decision is required.`;
+	}
 	if (ledger.status !== "rejected" && ledger.status !== "needs-review") return undefined;
 	const failedCheck = ledger.runtimeChecks.find((check) => check.status === "failed");
 	if (failedCheck) return `Acceptance rejected: ${failedCheck.message}`;

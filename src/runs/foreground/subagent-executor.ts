@@ -42,7 +42,7 @@ import { isSingleShotPrintMode, resolveLaunchAsync } from "../background/async-d
 import type { ScheduledRunAction } from "../background/scheduled-runs.ts";
 import { enqueueChainAppendRequest, readPendingChainAppendRequests, runnerStepOutputNames } from "../background/chain-append.ts";
 import { ChainOutputValidationError, validateChainOutputBindingsWithContext } from "../shared/chain-outputs.ts";
-import { acceptanceInputFromResolved, validateExecutionAcceptance } from "../shared/acceptance.ts";
+import { acceptanceInputFromResolved, isAcceptanceAccepted, isAcceptanceFailureStatus, validateExecutionAcceptance } from "../shared/acceptance.ts";
 import { createForkContextResolver, forkedChildRequiresThinkingOff } from "../../shared/fork-context.ts";
 import { forkLaunchCwdReason } from "../shared/fork-launch.ts";
 import { readSessionHeaderLine } from "../../shared/session-cwd.ts";
@@ -442,9 +442,11 @@ function updateRememberedForegroundChild(state: SubagentState, input: { runId: s
 		...child,
 		agent: input.result.agent,
 		index: input.index,
-		status: input.result.acceptance?.status === "rejected"
+		status: isAcceptanceFailureStatus(input.result.acceptance?.status)
 			? "failed"
-			: resolveSubagentResultStatus({ exitCode: input.result.exitCode, interrupted: input.result.interrupted, detached: false }),
+			: input.result.acceptance?.status === "stopped-outcome"
+				? "stopped"
+				: resolveSubagentResultStatus({ exitCode: input.result.exitCode, interrupted: input.result.interrupted, detached: false }),
 		updatedAt,
 		...(input.result.exitCode !== undefined ? { exitCode: input.result.exitCode } : {}),
 		...(input.result.error ? { error: input.result.error } : {}),
@@ -462,7 +464,7 @@ function updateRememberedForegroundChild(state: SubagentState, input: { runId: s
 	};
 	trimRememberedForegroundRuns(state);
 	const output = getSingleResultOutput(input.result).trim();
-	const success = input.result.exitCode === 0 && input.result.acceptance?.status !== "rejected";
+	const success = input.result.exitCode === 0 && isAcceptanceAccepted(input.result.acceptance?.status);
 	const summary = !success && input.result.error
 		? `${input.result.error}${output ? `\n\nOutput:\n${output}` : ""}`
 		: output || input.result.error || "Detached child exited without final output.";
