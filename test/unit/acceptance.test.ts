@@ -166,6 +166,8 @@ describe("acceptance gates", () => {
 		assert.match(prompt, /## Acceptance Contract/);
 		assert.match(prompt, /Acceptance level: checked/);
 		assert.match(prompt, /Patch the bug/);
+		assert.match(prompt, /call(?:ing)? the `acceptance_report` tool/);
+		assert.match(prompt, /Only when the `acceptance_report` tool is unavailable/);
 		assert.match(prompt, /```acceptance-report/);
 		assert.match(prompt, /array fields contain strings/);
 		assert.match(prompt, /criteriaSatisfied\[\]\.status.*satisfied, not-satisfied, not-applicable/);
