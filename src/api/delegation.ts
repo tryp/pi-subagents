@@ -130,7 +130,9 @@ export type SubagentDelegationAcceptanceStatus =
 	| "verified"
 	| "reviewed"
 	| "accepted"
-	| "rejected";
+	| "rejected"
+	| "needs-review"
+	| "stopped-outcome";
 
 export interface SubagentDelegationAcceptanceResult {
 	status: SubagentDelegationAcceptanceStatus;

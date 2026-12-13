@@ -240,6 +240,8 @@ describe("public subagent delegation contract", () => {
 			[{ toolBudgetBlocked: true }, "tool_budget_exhausted"],
 			[{ acceptance: { status: "rejected", explicit: true } }, "acceptance_failed"],
 			[{ acceptance: { status: "rejected", explicit: false } }, "completed"],
+			[{ acceptance: { status: "needs-review", explicit: false } }, "acceptance_failed"],
+			[{ acceptance: { status: "stopped-outcome", explicit: false } }, "acceptance_failed"],
 			[{ exitCode: 1, error: "failed" }, "failed"],
 		] as const;
 		for (const [child, expectedStatus] of cases) {
