@@ -27,6 +27,7 @@ import {
 	ALLOW_CROSS_PROJECT_WRITES_ENV,
 	applyThinkingSuffix,
 	buildPiArgs,
+	cleanupTempDir,
 } from "../../src/runs/shared/pi-args.ts";
 
 const originalEnv = {
@@ -128,6 +129,16 @@ afterEach(() => {
 });
 
 describe("buildPiArgs session wiring", () => {
+	it("gates acceptance_report capture on a non-none acceptance level with a per-attempt temp path", () => {
+		const base = { baseArgs: [], task: "task", sessionEnabled: false, inheritProjectContext: false, inheritSkills: false };
+		const none = buildPiArgs({ ...base, acceptanceLevel: "none" });
+		assert.equal(none.env.PI_SUBAGENT_ACCEPTANCE_REPORT_PATH, undefined);
+		const checked = buildPiArgs({ ...base, acceptanceLevel: "checked" });
+		assert.equal(checked.env.PI_SUBAGENT_ACCEPTANCE_REPORT_PATH, checked.acceptanceReportPath);
+		assert.ok(checked.acceptanceReportPath);
+		assert.equal(path.dirname(checked.acceptanceReportPath), checked.tempDir);
+		cleanupTempDir(checked.tempDir);
+	});
 	it("passes child labels only when provided", () => {
 		const inheritedLabel = process.env[SUBAGENT_CHILD_LABEL_ENV];
 		delete process.env[SUBAGENT_CHILD_LABEL_ENV];

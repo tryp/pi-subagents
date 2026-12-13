@@ -696,7 +696,8 @@ describe("acceptance gates", () => {
 				{ id: "criterion-1", status: "satisfied", evidence: "implemented" },
 				{ id: "criterion-2", status: "satisfied", evidence: "evidence returned" },
 			] }), cwd });
-			assert.equal(ledger.status, "checked");
+			assert.equal(ledger.status, "needs-review");
+			assert.ok(ledger.runtimeChecks.some((check) => check.id === "review:missing"));
 			assert.equal(ledger.reviewResult?.status, "needs-parent-decision");
 		} finally {
 			fs.rmSync(cwd, { recursive: true, force: true });
@@ -720,7 +721,8 @@ describe("acceptance gates", () => {
 					{ id: "criterion-1", status: "satisfied", evidence: "implemented" },
 					{ id: "criterion-2", status: "satisfied", evidence: "evidence returned" },
 				] }), cwd });
-				assert.equal(ledger.status, "checked");
+				assert.equal(ledger.status, "needs-review");
+				assert.ok(ledger.runtimeChecks.some((check) => check.id === "review:missing"));
 				assert.equal(ledger.reviewResult?.status, "needs-parent-decision");
 			}
 		} finally {
@@ -743,9 +745,9 @@ describe("acceptance gates", () => {
 
 			const ledger = await evaluateAcceptance({ acceptance, output: report(), cwd });
 			assert.equal(ledger.status, "needs-review");
-			assert.equal(ledger.runtimeChecks[0]?.id, "review:missing");
+			assert.ok(ledger.runtimeChecks.some((check) => check.id === "review:missing" && check.status === "failed"));
 			assert.equal(ledger.reviewResult?.status, "needs-parent-decision");
-			assert.match(acceptanceFailureMessage(ledger) ?? "", /review required/i);
+			assert.match(acceptanceFailureMessage(ledger) ?? "", /independent reviewer result/i);
 		} finally {
 			fs.rmSync(cwd, { recursive: true, force: true });
 		}

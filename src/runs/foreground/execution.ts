@@ -79,7 +79,7 @@ import {
 	shouldEscalateMutatingFailures,
 	summarizeRecentMutatingFailures,
 } from "../shared/long-running-guard.ts";
-import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
+import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, acceptanceOutcomeFromSources, readAcceptanceReportFile, resolveEffectiveAcceptance, stripAcceptanceReport } from "../shared/acceptance.ts";
 import { formatTurnBudgetPrompt, formatTurnBudgetOutput, initialTurnBudgetState, turnBudgetDecision, turnBudgetDeferredNote, turnBudgetDeferredState, turnBudgetExceededMessage, turnBudgetSoftNote, turnBudgetState } from "../shared/turn-budget.ts";
 import { initialToolBudgetState, toolBudgetState } from "../shared/tool-budget.ts";
 import { resolveWatchdogConfig } from "../../watchdog/settings.ts";
@@ -1185,7 +1185,7 @@ async function runSingleAttempt(
 		const note = turnBudgetSoftNote(result.turnBudget, result.turnBudget.wrapUpRequestedAtTurn ?? result.turnBudget.turnCount);
 		fullOutput = fullOutput.trim() ? `${note}\n\n${fullOutput}` : note;
 	}
-	const reportedOutcome = readAcceptanceReportFile(acceptanceReportPath).report?.outcome;
+	const reportedOutcome = acceptanceOutcomeFromSources(acceptanceReportPath, acceptanceOutput);
 	const completionGuard = result.exitCode === 0 && !result.error && (reportedOutcome === undefined || reportedOutcome === "complete") && agent.completionGuard !== false
 		? evaluateCompletionMutationGuard({
 			agent: agent.name,

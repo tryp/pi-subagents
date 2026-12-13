@@ -14,6 +14,12 @@ describe("acceptance stop outcomes", () => {
 			assert.equal(acceptanceFailureMessage(ledger), undefined);
 		});
 	}
+	it("uses the tool-supplied report instead of final-output text", async () => {
+		const report = { outcome: "blocked" as const };
+		const ledger = await evaluateAcceptance({ acceptance, output: "not a report", cwd: process.cwd(), report });
+		assert.equal(ledger.childReport?.outcome, "blocked");
+		assert.equal(ledger.status, "stopped-outcome");
+	});
 	it("complete preserves normal checked behavior", async () => {
 		const ledger = await evaluateAcceptance({ acceptance, output: "", cwd: process.cwd(), report: { outcome: "complete", criteriaSatisfied: [] } });
 		assert.equal(ledger.status, "checked");

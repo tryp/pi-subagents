@@ -731,7 +731,7 @@ describe("chain execution — sequential", { skip: !available ? "pi packages not
 		assert.deepEqual(dynamicNode?.children?.map((child) => child.itemKey), ["src/a.ts", "src/b.ts"]);
 	});
 
-	it("persists checked acceptance status for dynamic fanout materialized children and aggregate group", async () => {
+	it("attributes missing review results for dynamic fanout children and aggregate group", async () => {
 		mockPi.onCall({
 			output: "targets",
 			structuredOutput: { items: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
@@ -756,9 +756,9 @@ describe("chain execution — sequential", { skip: !available ? "pi packages not
 			),
 		);
 
-		assert.ok(!result.isError, `chain should succeed: ${JSON.stringify(result.content)}`);
+		assert.ok(result.isError, `missing independent reviews should fail the checked-inferred reviewed gate`);
 		const dynamicNode = result.details.workflowGraph?.nodes[1];
-		assert.equal(dynamicNode?.acceptanceStatus, "checked");
+		assert.equal(dynamicNode?.acceptanceStatus, "needs-review");
 		assert.deepEqual(dynamicNode?.children?.map((child) => child.acceptanceStatus), ["checked", "checked"]);
 	});
 
