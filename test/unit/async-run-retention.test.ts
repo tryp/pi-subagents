@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { threadId } from "node:worker_threads";
 import { completionDeliveryStateFileName } from "../../src/runs/background/completion-dedupe.ts";
+import { registerSessionRunIndexEntry } from "../../src/runs/background/session-run-index.ts";
 import {
 	ASYNC_RUN_GC_BUDGET_BYTES,
 	type AsyncRunGcWorkerFactory,
@@ -419,6 +420,16 @@ describe("async run retention", () => {
 			if (previous === undefined) delete process.env.PI_SUBAGENTS_GC;
 			else process.env.PI_SUBAGENTS_GC = previous;
 		}
+	});
+
+	it("does not treat the session run index directory as a retained run candidate", () => {
+		const root = fixture();
+		addRun(root, "complete-run", "complete", 1);
+		registerSessionRunIndexEntry(root.asyncDir, "session-a", "complete-run");
+		const summary = gc(root);
+		assert.equal(summary.examined, 1);
+		assert.equal(summary.pruned, 1);
+		assert.equal(summary.keptMissingStatus, 0);
 	});
 
 	it("counts retention keeps and emits one summary line", () => {

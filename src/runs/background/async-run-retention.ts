@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { Worker } from "node:worker_threads";
 import { ASYNC_RUN_GC_BUDGET_BYTES } from "../../shared/settings.ts";
 import { completionDeliveryStateFileName } from "./completion-dedupe.ts";
+import { unregisterSessionRunIndexEntry, isSessionRunIndexEntryName } from "./session-run-index.ts";
 import { ASYNC_DIR, RESULTS_DIR, TEMP_ROOT_DIR } from "../../shared/types.ts";
 
 export { ASYNC_RUN_GC_BUDGET_BYTES };
@@ -537,7 +538,7 @@ function listCandidates(asyncDir: string, resultsDir: string, routeIndex: Map<st
 		if (isNotFound(error)) return [];
 		throw error;
 	}
-	return entries.filter((entry) => entry.isDirectory()).map((entry) => {
+	return entries.filter((entry) => entry.isDirectory() && !isSessionRunIndexEntryName(entry.name)).map((entry) => {
 		const id = entry.name;
 		const runDir = path.join(asyncDir, id);
 		const { status, reason: statusIssue, errorCode: statusErrorCode } = readStatus(runDir);
@@ -717,6 +718,8 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 		}
 		try {
 			for (const item of candidate.paths) fs.rmSync(item, { recursive: true, force: true });
+			const sessionId = typeof candidate.status?.sessionId === "string" ? candidate.status.sessionId : undefined;
+			unregisterSessionRunIndexEntry(asyncDir, sessionId, candidate.id);
 			summary.pruned++;
 			summary.outcomes["pruned"] = (summary.outcomes["pruned"] ?? 0) + 1;
 			summary.bytesReclaimed += candidate.bytes;

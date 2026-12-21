@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as path from "node:path";
 import {
 	ASYNC_DIR,
@@ -473,6 +473,92 @@ export function buildNestedRouteIndex(): Map<string, NestedRoute> {
 		}
 	}
 	return index;
+}
+
+/**
+ * Resolve routes for a bounded set of root run ids without reading route.json
+ * for unrelated roots. Route directories are named `<rootRunId>-<token>`, so
+ * one directory-name scan selects the candidates; only those candidates' route
+ * metadata is parsed. Longest-id-first handles root ids that prefix one
+ * another.
+ *
+ * The directory name list and per-root results are cached until the
+ * nested-events directory mtime changes, so a polling wait does not re-read a
+ * large directory every second when no new nested route exists.
+ */
+interface NestedRouteResolutionCache {
+	mtimeNs: bigint;
+	entries: string[];
+	byRootId: Map<string, NestedRoute | undefined>;
+}
+
+let nestedRouteResolutionCache: NestedRouteResolutionCache | undefined;
+
+export function clearNestedRouteResolutionCache(): void {
+	nestedRouteResolutionCache = undefined;
+}
+
+function currentNestedRouteResolutionCache(): NestedRouteResolutionCache | undefined {
+	let mtimeNs: bigint;
+	try {
+		mtimeNs = fs.statSync(NESTED_EVENTS_DIR, { bigint: true }).mtimeNs;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			nestedRouteResolutionCache = undefined;
+			return undefined;
+		}
+		throw error;
+	}
+	if (!nestedRouteResolutionCache || nestedRouteResolutionCache.mtimeNs !== mtimeNs) {
+		nestedRouteResolutionCache = {
+			mtimeNs,
+			entries: fs.readdirSync(NESTED_EVENTS_DIR),
+			byRootId: new Map(),
+		};
+	}
+	return nestedRouteResolutionCache;
+}
+
+export function resolveNestedRoutesForRootIds(rootRunIds: Iterable<string>): Map<string, NestedRoute> {
+	const requested = new Set<string>();
+	for (const id of rootRunIds) {
+		if (typeof id === "string" && isSafeNestedId(id)) requested.add(id);
+	}
+	const resolved = new Map<string, NestedRoute>();
+	if (requested.size === 0) return resolved;
+	const cache = currentNestedRouteResolutionCache();
+	if (!cache) return resolved;
+	const missing = [...requested].filter((id) => !cache.byRootId.has(id));
+	if (missing.length > 0) {
+		const ordered = missing.sort((a, b) => b.length - a.length);
+		const found = new Map<string, NestedRoute>();
+		for (const entry of cache.entries) {
+			const prefixId = ordered.find((id) => entry.startsWith(`${id}-`));
+			if (!prefixId || found.has(prefixId)) continue;
+			const routeRoot = path.join(NESTED_EVENTS_DIR, entry);
+			try {
+				const metadata = JSON.parse(fs.readFileSync(path.join(routeRoot, ROUTE_FILE), "utf-8")) as { rootRunId?: unknown; capabilityToken?: unknown };
+				if (typeof metadata.rootRunId !== "string" || typeof metadata.capabilityToken !== "string") continue;
+				if (!requested.has(metadata.rootRunId) || found.has(metadata.rootRunId)) continue;
+				const route: NestedRoute = {
+					rootRunId: metadata.rootRunId,
+					eventSink: path.join(routeRoot, "events"),
+					controlInbox: path.join(routeRoot, "controls"),
+					capabilityToken: metadata.capabilityToken,
+				};
+				validateRouteShape(route);
+				found.set(route.rootRunId, route);
+			} catch {
+				continue;
+			}
+		}
+		for (const id of missing) cache.byRootId.set(id, found.get(id));
+	}
+	for (const id of requested) {
+		const route = cache.byRootId.get(id);
+		if (route) resolved.set(id, route);
+	}
+	return resolved;
 }
 
 export function projectNestedRegistryForRoot(rootRunId: string): NestedRegistry | undefined {

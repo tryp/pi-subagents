@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import { describe, it } from "node:test";
-import { buildAsyncRunnerSteps, formatAsyncStartedMessage, resolveAsyncRunnerLogPaths } from "../../src/runs/background/async-execution.ts";
+import { buildAsyncRunnerSteps, formatAsyncStartedMessage, initializeAsyncRunWorkspace, resolveAsyncRunnerLogPaths } from "../../src/runs/background/async-execution.ts";
+import { listAsyncRuns } from "../../src/runs/background/async-status.ts";
+import { clearSessionRunIndexCache, hasSessionRunIndexEntry } from "../../src/runs/background/session-run-index.ts";
 import { resolveChildDeadline, resolveTimeout } from "../../src/runs/shared/timeout.ts";
 import type { AgentConfig } from "../../src/agents/agents.ts";
 
@@ -28,6 +32,24 @@ const ctx = {
 };
 
 describe("async runner execution", () => {
+	it("stamps the session id and indexes a new async run workspace", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-async-workspace-"));
+		try {
+			const asyncDir = path.join(root, "run-new");
+			initializeAsyncRunWorkspace(root, asyncDir, "run-new", "single", "session-1");
+			const status = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8")) as { sessionId?: string; state?: string; startupPhase?: string };
+			assert.equal(status.sessionId, "session-1");
+			assert.equal(status.state, "queued");
+			assert.equal(status.startupPhase, "starting");
+			assert.equal(hasSessionRunIndexEntry(root, "session-1", "run-new"), true);
+			const runs = listAsyncRuns(root, { sessionId: "session-1", states: ["queued", "running"] });
+			assert.deepEqual(runs.map((run) => run.id), ["run-new"]);
+		} finally {
+			clearSessionRunIndexCache(root);
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("preserves each chain child's independent expected worktree binding and explicit exception", () => {
 		const result = buildAsyncRunnerSteps("run-worktree-bindings", {
 			chain: [

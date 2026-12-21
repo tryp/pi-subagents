@@ -59,7 +59,8 @@ import {
 	type BackgroundWorkSnapshot,
 	type RegisteredBackgroundWorkItem,
 } from "../../api/background-work.ts";
-import { formatAsyncRunOutputPath, formatAsyncRunProgressLabel, listAsyncRuns, type AsyncRunSummary } from "./async-status.ts";
+import { formatAsyncRunOutputPath, formatAsyncRunProgressLabel, listAsyncRuns, listAsyncRunsOnWorker, type AsyncRunSummary } from "./async-status.ts";
+import { hasSessionRunIndex } from "./session-run-index.ts";
 import { CheckpointDeltaStore, type DeltaScan, type RunProgress } from "./checkpoint-deltas.ts";
 import {
 	consumedStepResultSet,
@@ -295,9 +296,24 @@ function activeRunsForSession(params: SubagentWaitParams, deps: SubagentWaitDeps
 	return params.id ? runs.filter((run) => matchesId(run, params.id!)) : runs;
 }
 
-/** Runs (from the initial set) currently flagged needs_attention, for reporting. */
-function attentionRunsForSession(params: SubagentWaitParams, deps: SubagentWaitDeps, initialIds: Set<string>): AsyncRunSummary[] {
-	return activeRunsForSession(params, deps).filter((run) => needsAttention(run) && initialIds.has(run.id));
+/**
+ * Initial active-run snapshot. When the persistent session index has not been
+ * built yet and no test hooks are injected, build it on the worker thread so
+ * the first wait after a cold corpus never classifies every retained run on
+ * the TUI event loop.
+ */
+async function initialActiveRunsForSession(params: SubagentWaitParams, deps: SubagentWaitDeps): Promise<AsyncRunSummary[]> {
+	const asyncDirRoot = deps.asyncDirRoot ?? ASYNC_DIR;
+	const useWorker = !deps.kill && !deps.now && !hasSessionRunIndex(asyncDirRoot);
+	if (useWorker) {
+		const runs = await listAsyncRunsOnWorker(asyncDirRoot, {
+			states: [...ACTIVE_STATES],
+			sessionId: deps.state.currentSessionId ?? undefined,
+			resultsDir: deps.resultsDir ?? RESULTS_DIR,
+		});
+		return params.id ? runs.filter((run) => matchesId(run, params.id!)) : runs;
+	}
+	return activeRunsForSession(params, deps);
 }
 
 /** All runs (any state) for this session, for the final summary. */
@@ -796,7 +812,7 @@ export async function waitForSubagents(
 	let foreground: ForegroundResumeRun[];
 	let providerSnapshot: BackgroundWorkSnapshot;
 	try {
-		active = activeRunsForSession({}, deps);
+		active = await initialActiveRunsForSession({}, deps);
 		foreground = activeDetachedForegroundRuns({ ...params, id: runId }, deps);
 		providerSnapshot = runId ? { providers: [], items: [] } : backgroundWorkForSession(deps, startedAt);
 	} catch (error) {
@@ -807,7 +823,7 @@ export async function waitForSubagents(
 	// Concurrent waits share this store; simultaneous scans split deltas, so supervisor waits should stay serial.
 	const checkpointDeltas = deps.state.checkpointDeltas ??= new CheckpointDeltaStore();
 	checkpointDeltas.retain(new Set(sessionActiveRuns.map((run) => run.id)));
-	if (runId) active = activeRunsForSession({ ...params, id: runId }, deps);
+	if (runId) active = active.filter((run) => matchesId(run, runId));
 
 	if (runId) {
 		const candidates = [
@@ -857,7 +873,6 @@ export async function waitForSubagents(
 			? `No active run matched "${runId}". Nothing to wait for.`
 			: "No active async runs or registered provider work in this session. Nothing to wait for.");
 	}
-	const waitParams = runId ? { ...params, id: active[0]!.id, runId: active[0]!.id } : params;
 	const initialAsyncIds = new Set(active.map((run) => run.id));
 	await Promise.all(active.map((run) => baselineRun(checkpointDeltas, run).catch(() => undefined)));
 	const initialProviderIds = new Set(providerActive.map(backgroundWorkIdentity));
@@ -865,6 +880,8 @@ export async function waitForSubagents(
 	const initialCount = initialAsyncIds.size + initialProviderIds.size;
 	const stopOnAttention = deps.stopOnAttention !== false;
 	let attention = active.filter((run) => needsAttention(run));
+	const latestSummaries = new Map<string, AsyncRunSummary>();
+	for (const run of active) latestSummaries.set(run.id, run);
 
 	const isDone = (): boolean => {
 		if (stopOnAttention && attention.some((run) => initialAsyncIds.has(run.id))) return true;
@@ -881,23 +898,15 @@ export async function waitForSubagents(
 	/**
 	 * Runs this wait is tracking, with a lookup that survives completion.
 	 *
-	 * A run that reaches a terminal state leaves the active listing, but its
-	 * children's artifacts are still on disk and are exactly what a terminal
-	 * return must report. Only pay for the all-states listing when a tracked run
-	 * is no longer active.
+	 * The latest summaries come from the tracked-run refresh at the top of each
+	 * poll, so a terminal run is still available without rescanning the session
+	 * or the global async corpus.
 	 */
 	const trackedRuns = (): AsyncRunSummary[] => {
-		const byId = new Map(active.map((run) => [run.id, run]));
 		const found: AsyncRunSummary[] = [];
-		const missing: string[] = [];
 		for (const id of initialAsyncIds) {
-			const run = byId.get(id);
+			const run = latestSummaries.get(id);
 			if (run) found.push(run);
-			else missing.push(id);
-		}
-		if (missing.length === 0) return found;
-		for (const run of allRunsForSession(waitParams, deps)) {
-			if (missing.includes(run.id) && !byId.has(run.id)) found.push(run);
 		}
 		return found;
 	};
@@ -1035,8 +1044,18 @@ export async function waitForSubagents(
 		}
 		try {
 			await waitForWake(pollIntervalMs, signal, deps);
-			active = activeRunsForSession(waitParams, deps);
-			attention = attentionRunsForSession(waitParams, deps, initialAsyncIds);
+			const refreshed = listAsyncRuns(deps.asyncDirRoot ?? ASYNC_DIR, {
+				entryNames: [...initialAsyncIds],
+				resultsDir: deps.resultsDir ?? RESULTS_DIR,
+				kill: deps.kill,
+				now: deps.now,
+			});
+			latestSummaries.clear();
+			for (const run of refreshed) {
+				if (initialAsyncIds.has(run.id)) latestSummaries.set(run.id, run);
+			}
+			active = refreshed.filter((run) => initialAsyncIds.has(run.id) && ACTIVE_STATES.includes(run.state));
+			attention = active.filter((run) => needsAttention(run) && initialAsyncIds.has(run.id));
 			providerSnapshot = runId ? providerSnapshot : backgroundWorkForSession(deps, now());
 			for (const provider of initialProviderNames) {
 				if (!providerSnapshot.providers.includes(provider)) {
@@ -1055,7 +1074,7 @@ export async function waitForSubagents(
 	const activeProviderIds = new Set(providerActive.map(backgroundWorkIdentity));
 	const providerFinishedCount = [...initialProviderIds].filter((id) => !activeProviderIds.has(id)).length;
 	try {
-		const allNow = allRunsForSession(waitParams, deps);
+		const allNow = [...latestSummaries.values()];
 		const terminal = allNow.filter((run) => !ACTIVE_STATES.includes(run.state) && initialAsyncIds.has(run.id));
 		finishedAsyncCount = terminal.length;
 		failedAsyncCount = terminal.filter((run) => run.state === "failed").length;

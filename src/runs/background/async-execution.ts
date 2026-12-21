@@ -62,15 +62,17 @@ import { validateRlimitsConfig, rlimitsEnforceabilityError } from "../shared/rli
 import type { ImportedAsyncRoot } from "./chain-root-attachment.ts";
 import type { SessionLeaseRequest } from "../shared/session-lease.ts";
 import { prepareContextDelivery } from "../shared/context-delivery.ts";
+import { registerSessionRunIndexEntry } from "./session-run-index.ts";
 
 const require = createRequire(import.meta.url);
 const piPackageRoot = resolvePiPackageRoot();
 
-function writeStartupStatus(asyncDir: string, runId: string, mode: SubagentRunMode, error?: string): void {
+function writeStartupStatus(asyncDir: string, runId: string, mode: SubagentRunMode, sessionId?: string, error?: string): void {
 	const now = Date.now();
 	const failed = error !== undefined;
 	const status: AsyncStatus = {
 		runId,
+		...(sessionId ? { sessionId } : {}),
 		mode,
 		state: failed ? "failed" : "queued",
 		startupPhase: failed ? "spawn_error" : "starting",
@@ -79,6 +81,22 @@ function writeStartupStatus(asyncDir: string, runId: string, mode: SubagentRunMo
 		...(error ? { error } : {}),
 	};
 	writePrivateAtomicJson(path.join(asyncDir, "status.json"), status);
+}
+
+/** Create the run directory and its initial status, and index it for session queries. */
+export function initializeAsyncRunWorkspace(
+	asyncDirRoot: string | undefined,
+	asyncDir: string,
+	runId: string,
+	mode: SubagentRunMode,
+	sessionId?: string,
+	error?: string,
+): void {
+	fs.mkdirSync(asyncDir, { recursive: true });
+	writeStartupStatus(asyncDir, runId, mode, sessionId, error);
+	if (asyncDirRoot && sessionId) {
+		registerSessionRunIndexEntry(asyncDirRoot, sessionId, runId);
+	}
 }
 
 function resolveJitiCliFromPackageJson(packageJsonPath: string): string | undefined {
@@ -968,8 +986,7 @@ export function executeAsyncChain(
 		? path.join(TEMP_ROOT_DIR, "nested-subagent-runs", inheritedNestedRoute.rootRunId, id)
 		: path.join(ASYNC_DIR, id);
 	try {
-		fs.mkdirSync(asyncDir, { recursive: true });
-		writeStartupStatus(asyncDir, id, resultMode);
+		initializeAsyncRunWorkspace(inheritedNestedRoute ? undefined : ASYNC_DIR, asyncDir, id, resultMode, ctx.currentSessionId);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return toolError({
@@ -1009,7 +1026,7 @@ export function executeAsyncChain(
 		configRlimits: params.configRlimits,
 	});
 	if ("error" in built) {
-		writeStartupStatus(asyncDir, id, resultMode, built.error);
+		writeStartupStatus(asyncDir, id, resultMode, ctx.currentSessionId, built.error);
 		return formatAsyncStartError(resultMode, built.error);
 	}
 	const { steps, runnerCwd, workflowGraph, eventChain } = built;
@@ -1081,7 +1098,7 @@ export function executeAsyncChain(
 	}
 
 	if (spawnResult.error) {
-		writeStartupStatus(asyncDir, id, resultMode, spawnResult.error);
+		writeStartupStatus(asyncDir, id, resultMode, ctx.currentSessionId, spawnResult.error);
 		return formatAsyncStartError(resultMode, `Failed to start async ${resultMode} '${id}': ${spawnResult.error}`);
 	}
 
@@ -1228,8 +1245,7 @@ export function executeAsyncSingle(
 		? path.join(TEMP_ROOT_DIR, "nested-subagent-runs", inheritedNestedRoute.rootRunId, id)
 		: path.join(ASYNC_DIR, id);
 	try {
-		fs.mkdirSync(asyncDir, { recursive: true });
-		writeStartupStatus(asyncDir, id, "single");
+		initializeAsyncRunWorkspace(inheritedNestedRoute ? undefined : ASYNC_DIR, asyncDir, id, "single", ctx.currentSessionId);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return toolError({
@@ -1248,7 +1264,7 @@ export function executeAsyncSingle(
 		agentConfig.filePath ? path.dirname(agentConfig.filePath) : runnerCwd,
 	);
 	if (missingSkills.includes("pi-subagents")) {
-		writeStartupStatus(asyncDir, id, "single", UNAVAILABLE_SUBAGENT_SKILL_ERROR);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, UNAVAILABLE_SUBAGENT_SKILL_ERROR);
 		return formatAsyncStartError("single", UNAVAILABLE_SUBAGENT_SKILL_ERROR);
 	}
 	let systemPrompt = agentConfig.systemPrompt?.trim() ?? "";
@@ -1267,7 +1283,7 @@ export function executeAsyncSingle(
 	const outputMode = params.outputMode ?? "inline";
 	const validationError = validateFileOnlyOutputMode(outputMode, outputPath, `Async single run (${agent})`);
 	if (validationError) {
-		writeStartupStatus(asyncDir, id, "single", validationError);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, validationError);
 		return formatAsyncStartError("single", validationError);
 	}
 	const taskWithOutputInstruction = injectSingleOutputInstruction(task, outputPath, agentConfig);
@@ -1294,18 +1310,18 @@ export function executeAsyncSingle(
 	const toolBudgetInput = params.toolBudget ?? agentConfig.toolBudget ?? params.configToolBudget;
 	const resolvedToolBudget = validateToolBudgetConfig(toolBudgetInput, params.toolBudget ? "toolBudget" : agentConfig.toolBudget ? "agent.toolBudget" : "config.toolBudget");
 	if (resolvedToolBudget.error) {
-		writeStartupStatus(asyncDir, id, "single", resolvedToolBudget.error);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, resolvedToolBudget.error);
 		return formatAsyncStartError("single", resolvedToolBudget.error);
 	}
 	const rlimitsInput = params.rlimits ?? agentConfig.rlimits ?? params.configRlimits;
 	const resolvedRlimits = validateRlimitsConfig(rlimitsInput, params.rlimits ? "rlimits" : agentConfig.rlimits ? "agent.rlimits" : "config.rlimits");
 	if (resolvedRlimits.error) {
-		writeStartupStatus(asyncDir, id, "single", resolvedRlimits.error);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, resolvedRlimits.error);
 		return formatAsyncStartError("single", resolvedRlimits.error);
 	}
 	const rlimitsUnsupported = rlimitsEnforceabilityError(resolvedRlimits.rlimits, process.platform, () => resolvePrlimitPath() !== undefined);
 	if (rlimitsUnsupported) {
-		writeStartupStatus(asyncDir, id, "single", rlimitsUnsupported);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, rlimitsUnsupported);
 		return formatAsyncStartError("single", rlimitsUnsupported);
 	}
 	const deadlineAt = params.absoluteDeadlineAt ?? (params.timeoutMs !== undefined ? Date.now() + params.timeoutMs : undefined);
@@ -1314,7 +1330,7 @@ export function executeAsyncSingle(
 		: params.timeoutMs;
 	if (timeoutMs !== undefined && timeoutMs <= 0) {
 		const error = "The source run's absolute deadline expired before recovery could launch.";
-		writeStartupStatus(asyncDir, id, "single", error);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, error);
 		return formatAsyncStartError("single", error);
 	}
 	const initialTurnBudget = params.turnBudget ? initialTurnBudgetState(params.turnBudget) : undefined;
@@ -1371,7 +1387,7 @@ export function executeAsyncSingle(
 		writePrivateAtomicJson(path.join(asyncDir, "recovery-descriptor.json"), recoveryDescriptor);
 	} catch (error) {
 		const message = `Failed to persist async recovery descriptor for '${id}': ${error instanceof Error ? error.message : String(error)}`;
-		writeStartupStatus(asyncDir, id, "single", message);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, message);
 		return formatAsyncStartError("single", message);
 	}
 	let spawnResult: { pid?: number; error?: string } = {};
@@ -1455,12 +1471,12 @@ export function executeAsyncSingle(
 		);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		writeStartupStatus(asyncDir, id, "single", message);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, message);
 		return formatAsyncStartError("single", `Failed to start async run '${id}': ${message}`);
 	}
 
 	if (spawnResult.error) {
-		writeStartupStatus(asyncDir, id, "single", spawnResult.error);
+		writeStartupStatus(asyncDir, id, "single", ctx.currentSessionId, spawnResult.error);
 		return formatAsyncStartError("single", `Failed to start async run '${id}': ${spawnResult.error}`);
 	}
 

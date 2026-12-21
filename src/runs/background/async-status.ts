@@ -1,14 +1,15 @@
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as path from "node:path";
 import { Worker } from "node:worker_threads";
 import { formatDuration, formatModelThinking, formatTokens, shortenPath } from "../../shared/formatters.ts";
 import { formatActivityLabel, formatParallelOutcome } from "../../shared/status-format.ts";
 import { type ActivityState, type AsyncJobStep, type AsyncParallelGroupStatus, type AsyncStatus, type CostSummary, type NestedRunSummary, type SteeringStatus, type SubagentRunMode, type TokenUsage, type TurnBudgetState } from "../../shared/types.ts";
 import { readStatus } from "../../shared/utils.ts";
-import { attachRootChildrenToSteps, buildNestedRouteIndex, type NestedRoute, projectNestedEvents } from "../shared/nested-events.ts";
+import { attachRootChildrenToSteps, resolveNestedRoutesForRootIds, type NestedRoute, projectNestedEvents } from "../shared/nested-events.ts";
 import { formatNestedRunStatusLines } from "../shared/nested-render.ts";
 import { flatToLogicalStepIndex, normalizeParallelGroups } from "./parallel-groups.ts";
 import { reconcileAsyncRun, reconcileNestedAsyncDescendants } from "./stale-run-reconciler.ts";
+import { isSessionRunIndexEntryName, listSessionRunIds } from "./session-run-index.ts";
 
 interface AsyncRunStepSummary {
 	index: number;
@@ -327,9 +328,14 @@ export function listAsyncRuns(asyncDirRoot: string, options: AsyncRunListOptions
 	}
 	let entries: string[];
 	try {
-		entries = options.entryNames
-			? options.entryNames.filter((entry) => isAsyncRunDir(asyncDirRoot, entry))
-			: fs.readdirSync(asyncDirRoot).filter((entry) => isAsyncRunDir(asyncDirRoot, entry));
+		if (options.entryNames) {
+			entries = options.entryNames.filter((entry) => isAsyncRunDir(asyncDirRoot, entry));
+		} else if (options.sessionId) {
+			entries = listSessionRunIds(asyncDirRoot, options.sessionId);
+		} else {
+			entries = fs.readdirSync(asyncDirRoot)
+				.filter((entry) => !isSessionRunIndexEntryName(entry) && isAsyncRunDir(asyncDirRoot, entry));
+		}
 	} catch (error) {
 		if (isNotFoundError(error)) return [];
 		throw new Error(`Failed to list async runs in '${asyncDirRoot}': ${getErrorMessage(error)}`, {
@@ -338,45 +344,63 @@ export function listAsyncRuns(asyncDirRoot: string, options: AsyncRunListOptions
 	}
 
 	const allowedStates = options.states ? new Set(options.states) : undefined;
-	const runs: AsyncRunSummary[] = [];
-	// Route resolution for every run shares a single index built from the
-	// nested-events directory, so the per-run lookup is O(1) instead of scanning
-	// the directory once per run. The index is built lazily on first use, so
-	// load-time restoration (which only wants queued/running runs) skips it
-	// entirely when no active runs match.
-	let nestedRouteIndex = options.nestedRouteIndex;
-	const resolveNestedRoute = (rootRunId: string): NestedRoute | undefined => {
-		if (!nestedRouteIndex) {
-			nestedRouteIndex = buildNestedRouteIndex();
-			options.nestedRouteIndex = nestedRouteIndex;
-		}
-		return nestedRouteIndex.get(rootRunId);
-	};
+	type Candidate = { asyncDir: string; status: AsyncStatus & { cwd?: string }; rootRunId: string };
+	const candidates: Candidate[] = [];
 	for (const entry of entries) {
 		const asyncDir = path.join(asyncDirRoot, entry);
-		const reconciliation = options.reconcile === false
-			? undefined
-			: reconcileAsyncRun(asyncDir, { resultsDir: options.resultsDir, kill: options.kill, now: options.now });
-		const status = (reconciliation?.status ?? readStatus(asyncDir)) as (AsyncStatus & { cwd?: string }) | null;
-		if (!status) continue;
-		// Filter before the nested-route lookup: the lookup builds an index over
-		// the nested-events directory, so deferring it for filtered-out runs keeps
-		// restoration at load from scanning that directory when no active runs
-		// match.
-		if (allowedStates && !allowedStates.has(status.state)) continue;
-		if (options.sessionId && status.sessionId !== options.sessionId) continue;
-		const nestedWarnings: string[] = [];
-		let nestedRoute: NestedRoute | undefined;
-		if (options.reconcile !== false) {
+		const preStatus = readStatus(asyncDir) as (AsyncStatus & { cwd?: string }) | null;
+		if (!preStatus) continue;
+		if (allowedStates && !allowedStates.has(preStatus.state)) continue;
+		if (options.sessionId && preStatus.sessionId !== options.sessionId) continue;
+		let status = preStatus;
+		// Reconciliation only repairs running/queued runs. Skipping it for
+		// terminal states avoids a second uncached status read and result-file
+		// probe per retained run on every list query.
+		if (options.reconcile !== false && (status.state === "running" || status.state === "queued")) {
+			const reconciliation = reconcileAsyncRun(asyncDir, { resultsDir: options.resultsDir, kill: options.kill, now: options.now });
+			const next = reconciliation.status;
+			if (!next) continue;
+			status = next as AsyncStatus & { cwd?: string };
+			// A stale repair can change state (e.g. running -> failed); re-apply
+			// filters against the reconciled status, as the previous flow did.
+			if (allowedStates && !allowedStates.has(status.state)) continue;
+			if (options.sessionId && status.sessionId !== options.sessionId) continue;
+		}
+		candidates.push({ asyncDir, status, rootRunId: status.runId || path.basename(asyncDir) });
+	}
+
+	let routeByRoot = new Map<string, NestedRoute>();
+	let routeError: string | undefined;
+	if (options.reconcile !== false && candidates.length > 0) {
+		const rootIds = new Set(candidates.map((candidate) => candidate.rootRunId));
+		if (options.nestedRouteIndex) {
+			for (const rootId of rootIds) {
+				const route = options.nestedRouteIndex.get(rootId);
+				if (route) routeByRoot.set(rootId, route);
+			}
+		}
+		const missing = [...rootIds].filter((rootId) => !routeByRoot.has(rootId));
+		if (missing.length > 0) {
 			try {
-				nestedRoute = resolveNestedRoute(status.runId || path.basename(asyncDir));
-				if (nestedRoute) reconcileNestedAsyncDescendants(nestedRoute, { resultsDir: options.resultsDir, kill: options.kill, now: options.now });
+				for (const [rootId, route] of resolveNestedRoutesForRootIds(missing)) routeByRoot.set(rootId, route);
+			} catch (error) {
+				routeError = getErrorMessage(error);
+			}
+		}
+	}
+	const runs: AsyncRunSummary[] = [];
+	for (const candidate of candidates) {
+		const nestedWarnings: string[] = [];
+		if (routeError) nestedWarnings.push(`Nested status unavailable: ${routeError}`);
+		const nestedRoute = options.reconcile !== false ? routeByRoot.get(candidate.rootRunId) : undefined;
+		if (options.reconcile !== false && nestedRoute) {
+			try {
+				reconcileNestedAsyncDescendants(nestedRoute, { resultsDir: options.resultsDir, kill: options.kill, now: options.now });
 			} catch (error) {
 				nestedWarnings.push(`Nested status unavailable: ${getErrorMessage(error)}`);
 			}
 		}
-		const summary = statusToSummary(asyncDir, status, nestedWarnings, nestedRoute, options.now?.() ?? Date.now());
-		runs.push(summary);
+		runs.push(statusToSummary(candidate.asyncDir, candidate.status, nestedWarnings, nestedRoute, options.now?.() ?? Date.now()));
 	}
 
 	const sorted = sortRuns(runs);
@@ -457,7 +481,7 @@ export async function listAsyncRunsYielding(
 	let sliceStartedAt = now();
 	for await (const entry of directory) {
 		if (!shouldContinue()) break;
-		if (!entry.isDirectory()) continue;
+		if (!entry.isDirectory() || isSessionRunIndexEntryName(entry.name)) continue;
 		runs.push(...listAsyncRuns(asyncDirRoot, { ...options, entryNames: [entry.name] }));
 		const sliceElapsedMs = Math.max(0, now() - sliceStartedAt);
 		yielding.onSlice?.(entry.name, sliceElapsedMs, budgetMs);

@@ -14,6 +14,7 @@ import {
 	type BackgroundWorkSnapshot,
 } from "../../src/api/background-work.ts";
 import { waitForSubagents, type SubagentWaitDeps } from "../../src/runs/background/subagent-wait.ts";
+import { listAsyncRuns } from "../../src/runs/background/async-status.ts";
 import { createSubagentBackgroundWorkProvider } from "../../src/runs/background/background-work-provider.ts";
 import type { SubagentState } from "../../src/shared/types.ts";
 
@@ -218,6 +219,43 @@ describe("background-work provider protocol", () => {
 });
 
 describe("pi-subagents background-work provider", () => {
+	it("stays scoped to the indexed session instead of reading unrelated runs", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-provider-indexed-"));
+		try {
+			const prefix = path.basename(root);
+			const runningId = `${prefix}-running-a`;
+			const failedId = `${prefix}-failed-a`;
+			const otherId = `${prefix}-other-b`;
+			const newId = `${prefix}-new-a`;
+			writeStatus(root, runningId, "running", "session-a");
+			writeStatus(root, failedId, "failed", "session-a");
+			writeStatus(root, otherId, "failed", "session-b");
+			for (const id of [runningId, failedId, otherId]) {
+				const statusPath = path.join(root, id, "status.json");
+				const status = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+				delete status.pid;
+				fs.writeFileSync(statusPath, JSON.stringify(status));
+			}
+			listAsyncRuns(root, { sessionId: "session-a", kill: () => true });
+			// Corrupt a foreign run after the session was indexed: a global rescan
+			// would parse it and fail, while a session-scoped query skips it.
+			fs.writeFileSync(path.join(root, otherId, "status.json"), "{ broken");
+			const provider = createSubagentBackgroundWorkProvider({ asyncDir: root, getSessionId: () => "session-a" });
+			assert.deepEqual((provider.listActiveWork?.() ?? []).map((item) => item.id), [runningId]);
+			assert.ok((provider.listAttentionWork?.() ?? []).some((item) => item.id === failedId));
+
+			// A new session run is still discovered from the directory change.
+			writeStatus(root, newId, "running", "session-a");
+			const newStatusPath = path.join(root, newId, "status.json");
+			const newStatus = JSON.parse(fs.readFileSync(newStatusPath, "utf8"));
+			delete newStatus.pid;
+			fs.writeFileSync(newStatusPath, JSON.stringify(newStatus));
+			assert.ok((provider.listActiveWork?.() ?? []).some((item) => item.id === newId));
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("exposes actionable async states but not healthy running work", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-provider-own-"));
 		try {

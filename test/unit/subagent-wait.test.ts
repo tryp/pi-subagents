@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import nodeFs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { listAsyncRuns } from "../../src/runs/background/async-status.ts";
+import { hasSessionRunIndex } from "../../src/runs/background/session-run-index.ts";
 import { WAIT_TOOL_ENABLED_ENV, describeWaitSubmitSource, resolveWaitToolConfig, waitForSubagents, type SubagentWaitDeps } from "../../src/runs/background/subagent-wait.ts";
 import { SUBAGENT_STEP_RESULT_EVENT, type SubagentState } from "../../src/shared/types.ts";
 import { interactiveCheckpointMs, registerWaitTool } from "../../src/runs/background/wait-tool.ts";
@@ -1781,6 +1784,128 @@ describe("subagent_wait tool", () => {
 			const [view] = stepResultsOf(result) as Array<{ success: boolean; state: string }>;
 			assert.equal(view?.success, false);
 			assert.equal(view?.state, "failed");
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("subagent_wait corpus isolation", () => {
+	it("builds a cold session index on the worker thread instead of the event loop", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-wait-cold-index-"));
+		try {
+			const asyncRoot = path.join(root, "runs");
+			const state = makeState("sess-1");
+			writeStatus(asyncRoot, "run-queued", "queued", { sessionId: "sess-1" });
+			const originalReaddir = nodeFs.readdirSync;
+			nodeFs.readdirSync = ((dir: Parameters<typeof nodeFs.readdirSync>[0], ...rest: unknown[]) => {
+				if (path.resolve(String(dir)) === path.resolve(asyncRoot)) throw new Error("main-thread cold root scan");
+				return (originalReaddir as (...args: unknown[]) => unknown)(dir, ...rest);
+			}) as typeof nodeFs.readdirSync;
+			try {
+				const result = await waitForSubagents({ all: true, timeoutMs: 5_000 }, undefined, {
+					state,
+					asyncDirRoot: asyncRoot,
+					resultsDir: path.join(root, "results"),
+					pollIntervalMs: 250,
+					sleep: async () => {
+						writeStatus(asyncRoot, "run-queued", "complete", { sessionId: "sess-1" });
+					},
+				});
+				assert.equal(result.isError, undefined);
+				assert.match(textOf(result), /done\. Outcome: 1 complete\./);
+				assert.equal(hasSessionRunIndex(asyncRoot), true);
+			} finally {
+				nodeFs.readdirSync = originalReaddir;
+			}
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("polls only tracked runs without rescanning the global async root", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-wait-isolation-root-"));
+		try {
+			const asyncRoot = path.join(root, "runs");
+			const state = makeState("sess-1");
+			for (let index = 0; index < 25; index += 1) {
+				writeStatus(asyncRoot, `other-${index}`, "complete", { sessionId: "sess-2" });
+			}
+			writeStatus(asyncRoot, "run-live", "running", { sessionId: "sess-1", pid: 999999 });
+			// Warm the session index once, as startup restoration does off the TUI thread.
+			listAsyncRuns(asyncRoot, { sessionId: "sess-1", states: ["queued", "running"], kill: () => true });
+
+			const originalReaddir = nodeFs.readdirSync;
+			const originalRead = nodeFs.readFileSync;
+			nodeFs.readdirSync = ((dir: Parameters<typeof nodeFs.readdirSync>[0], ...rest: unknown[]) => {
+				if (path.resolve(String(dir)) === path.resolve(asyncRoot)) throw new Error("global async root scan");
+				return (originalReaddir as (...args: unknown[]) => unknown)(dir, ...rest);
+			}) as typeof nodeFs.readdirSync;
+			nodeFs.readFileSync = ((file: Parameters<typeof nodeFs.readFileSync>[0], ...rest: unknown[]) => {
+				if (String(file).includes(`${path.sep}other-`)) throw new Error("other-session status read");
+				return (originalRead as (...args: unknown[]) => unknown)(file, ...rest);
+			}) as typeof nodeFs.readFileSync;
+			let polls = 0;
+			try {
+				const result = await waitForSubagents({ all: true, timeoutMs: 2_000 }, undefined, baseDeps(root, state, {
+					sleep: async () => {
+						polls += 1;
+						writeStatus(asyncRoot, "run-live", "complete", { sessionId: "sess-1" });
+					},
+				}));
+				assert.equal(result.isError, undefined);
+				assert.equal(polls, 1);
+				assert.match(textOf(result), /done\. Outcome: 1 complete\./);
+			} finally {
+				nodeFs.readdirSync = originalReaddir;
+				nodeFs.readFileSync = originalRead;
+			}
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("does not re-read unrelated terminal run statuses during a poll", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-wait-isolation-status-"));
+		try {
+			const asyncRoot = path.join(root, "runs");
+			const state = makeState("sess-1");
+			writeStatus(asyncRoot, "run-old", "complete", { sessionId: "sess-1" });
+			writeStatus(asyncRoot, "run-live", "running", { sessionId: "sess-1", pid: 999999 });
+			listAsyncRuns(asyncRoot, { sessionId: "sess-1", kill: () => true });
+
+			const oldStatusPath = path.join(asyncRoot, "run-old", "status.json");
+			const originalRead = nodeFs.readFileSync;
+			const originalStat = nodeFs.statSync;
+			let patched = false;
+			const installPollGuard = (): void => {
+				if (patched) return;
+				patched = true;
+				nodeFs.readFileSync = ((file: Parameters<typeof nodeFs.readFileSync>[0], ...rest: unknown[]) => {
+					if (path.resolve(String(file)) === path.resolve(oldStatusPath)) throw new Error("unrelated terminal status read");
+					return (originalRead as (...args: unknown[]) => unknown)(file, ...rest);
+				}) as typeof nodeFs.readFileSync;
+				nodeFs.statSync = ((target: Parameters<typeof nodeFs.statSync>[0], ...rest: unknown[]) => {
+					if (path.resolve(String(target)) === path.resolve(oldStatusPath)) throw new Error("unrelated terminal status stat");
+					return (originalStat as (...args: unknown[]) => unknown)(target, ...rest);
+				}) as typeof nodeFs.statSync;
+			};
+			let polls = 0;
+			try {
+				const result = await waitForSubagents({ all: true, timeoutMs: 2_000 }, undefined, baseDeps(root, state, {
+					sleep: async () => {
+						polls += 1;
+						installPollGuard();
+						writeStatus(asyncRoot, "run-live", "complete", { sessionId: "sess-1" });
+					},
+				}));
+				assert.equal(result.isError, undefined);
+				assert.equal(polls, 1);
+				assert.match(textOf(result), /done\. Outcome: 1 complete\./);
+			} finally {
+				nodeFs.readFileSync = originalRead;
+				nodeFs.statSync = originalStat;
+			}
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
