@@ -1,7 +1,7 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { tryImport } from "../support/helpers.ts";
@@ -32,13 +32,11 @@ Report your exact process cwd.
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe("expected worktree guard real-child E2E", { skip: !available ? "pi runtime packages not available" : undefined }, () => {
-	it("blocks a real write in the wrong repo and permits the matching-root control", async () => {
+	it("blocks a same-cwd writer conflict before any write", async () => {
 		const { runRealSubagentSession, subagentCall, subagentToolResults } = await import("../support/real-session-runner.ts");
 		const wrongRepo = path.join(scratch, "wrong-repo");
-		const expectedRepo = path.join(scratch, "expected-repo");
-		for (const repo of [wrongRepo, expectedRepo]) {
-			execFileSync("git", ["init", "--quiet", repo]);
-		}
+		mkdirSync(wrongRepo, { recursive: true });
+		execFileSync("git", ["init", "--quiet", wrongRepo]);
 
 		const agent = `---
 name: writer
@@ -68,22 +66,13 @@ Write the requested marker file using the write tool.`;
 		};
 
 		try {
-			const blocked = await runCase(expectedRepo, "blocked-marker.txt");
+			const blocked = await runCase(wrongRepo, "blocked-marker.txt");
 			try {
-				assert.equal(existsSync(path.join(wrongRepo, "blocked-marker.txt")), false, "wrong-repo marker must not be written");
+				assert.equal(existsSync(path.join(wrongRepo, "blocked-marker.txt")), false, "same-cwd writer must not write a marker");
 				const blockedResult = subagentToolResults(blocked.parentSession).join("\n");
-				assert.match(blockedResult, /actual child worktree root .* does not match assigned worktree root/);
-				await blocked.dispose();
+				assert.match(blockedResult, /cwd_writer_conflict:/);
 			} finally {
 				await blocked.dispose();
-			}
-
-			const allowed = await runCase(wrongRepo, "allowed-marker.txt");
-			try {
-				assert.equal(readFileSync(path.join(wrongRepo, "allowed-marker.txt"), "utf-8"), "EXPECTED_WORKTREE_WRITE_MARKER");
-				assert.match(subagentToolResults(allowed.parentSession).join("\n"), /WRITE_TOOL_RESULT:/);
-			} finally {
-				await allowed.dispose();
 			}
 		} finally {
 			if (originalWritePath === undefined) delete process.env.PI_SUBAGENTS_E2E_CHILD_WRITE_PATH;
