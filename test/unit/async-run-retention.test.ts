@@ -74,6 +74,18 @@ function fakeProc(root: ReturnType<typeof fixture>, pid: string, uidLine?: strin
 	return procRoot;
 }
 
+function gcWithUnreadableFdTable(root: ReturnType<typeof fixture>, procRoot: string, pid: string, log?: (line: string) => void) {
+	const fdRoot = path.join(procRoot, pid, "fd");
+	const originalReaddirSync = fs.readdirSync;
+	const mutableFs = fs as unknown as { readdirSync: typeof fs.readdirSync };
+	mutableFs.readdirSync = ((target: Parameters<typeof fs.readdirSync>[0], ...args: unknown[]) => {
+		if (String(target) === fdRoot) throw Object.assign(new Error("denied"), { code: "EACCES" });
+		return originalReaddirSync(target as never, ...(args as []));
+	}) as typeof fs.readdirSync;
+	try { return gc(root, { procRoot, isPidAlive: () => false, scanOpenFds: (paths, proc) => scanProcOpenFds(paths, proc), log }); }
+	finally { mutableFs.readdirSync = originalReaddirSync; }
+}
+
 function gc(root: ReturnType<typeof fixture>, options: Partial<AsyncRunGcOptions> = {}) {
 	return pruneAsyncRunDirs({
 		asyncDir: root.asyncDir,
@@ -83,7 +95,7 @@ function gc(root: ReturnType<typeof fixture>, options: Partial<AsyncRunGcOptions
 		budgetBytes: 0,
 		keepRecentTerminal: 0,
 		minAgeMs: 0,
-		scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
+		scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
 		...options,
 	});
 }
@@ -162,13 +174,13 @@ describe("async run retention", () => {
 		const open = addRun(root, "open", "complete", 1);
 		addRun(root, "incomplete", "failed", 1);
 		const summary = gc(root, {
-			scanOpenFds: (paths) => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [open] }),
+			scanOpenFds: (paths) => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [open] }),
 		});
 		assert.equal(fs.existsSync(open), true);
 		assert.equal(fs.existsSync(path.join(root.asyncDir, "incomplete")), false);
 		assert.equal(summary.kept["open-fd"], 1);
 		const conservative = gc(root, {
-			scanOpenFds: () => ({ complete: false, unreadable: 7, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
+			scanOpenFds: () => ({ complete: false, unreadable: 7, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
 		});
 		assert.equal(fs.existsSync(open), true);
 		assert.equal(conservative.kept["incomplete-fd-scan"], 1);
@@ -229,14 +241,10 @@ describe("async run retention", () => {
 
 	it("keeps candidates when a same-uid fd table is unreadable", () => {
 		const root = fixture();
-		const runDir = addRun(root, "same-uid-unreadable", "complete", 1);
+		const runDir = addRun(root, "same-uid-unreadable", "complete", 1, { pid: 903 });
 		const uid = process.getuid?.() ?? 1000;
 		const procRoot = fakeProc(root, "903", `Uid:\t${uid}\t${uid}\t${uid}\t${uid}`, "directory");
-		const fdRoot = path.join(procRoot, "903", "fd");
-		fs.chmodSync(fdRoot, 0);
-		let summary: ReturnType<typeof gc>;
-		try { summary = gc(root, { procRoot, scanOpenFds: scanProcOpenFds }); }
-		finally { fs.chmodSync(fdRoot, 0o700); }
+		const summary = gcWithUnreadableFdTable(root, procRoot, "903");
 		assert.equal(fs.existsSync(runDir), true);
 		assert.equal(summary.keptSameUidUnreadable, 1);
 		assert.equal(summary.kept["same-uid-unreadable-fd"], 1);
@@ -315,8 +323,8 @@ describe("async run retention", () => {
 		const lines: string[] = [];
 		const summary = gc(root, {
 			isPidAlive: (pid) => pid === 905,
-			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 1, scannedReadableForeign: 1, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [openRun] }),
-			log: (line) => lines.push(line),
+			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 1, scannedReadableForeign: 1, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [openRun] }),
+			log: (line: string) => lines.push(line),
 		});
 		assert.equal(fs.existsSync(privateRun), false);
 		assert.equal(fs.existsSync(worldRun), false);
@@ -450,7 +458,7 @@ describe("async run retention", () => {
 		// The open descriptor is on the shared `results/nested` directory, so only the
 		// candidate path beneath it is inside an open path; the sibling result tree is not.
 		const summary = gc(root, {
-			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [path.join(root.resultsDir, "nested")] }),
+			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [path.join(root.resultsDir, "nested")] }),
 		});
 		assert.equal(summary.kept["open-fd"], 2);
 		assert.equal(fs.existsSync(nested), true);
@@ -463,7 +471,7 @@ describe("async run retention", () => {
 		const plain = addRun(root, "plain", "complete", 1);
 		const summary = gc(root, {
 			// A sibling directory name that shares the candidate's prefix must not match.
-			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [`${plain}-suffix/output.log`, `${path.dirname(plain)}-elsewhere`] }),
+			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [`${plain}-suffix/output.log`, `${path.dirname(plain)}-elsewhere`] }),
 		});
 		assert.equal(fs.existsSync(plain), false);
 		assert.equal(summary.pruned, 1);
@@ -475,7 +483,7 @@ describe("async run retention", () => {
 		const held = addRun(root, "held", "complete", 1);
 		const other = addRun(root, "other", "complete", 1);
 		const summary = gc(root, {
-			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [path.join(held, "output.log")] }),
+			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [path.join(held, "output.log")] }),
 		});
 		assert.equal(fs.existsSync(held), true);
 		assert.equal(fs.existsSync(other), false);
@@ -490,6 +498,34 @@ describe("async run retention", () => {
 		const procRoot = fakeProc(root, "77", `Uid:\t${uid}\t${uid}\t${uid}\t${uid}`, "directory", path.join(root.asyncDir, "abcd"));
 		const scan = scanProcOpenFds([target, path.join(root.asyncDir, "abcd")], procRoot);
 		assert.deepEqual(scan.openPaths, [path.join(root.asyncDir, "abcd")]);
+	});
+
+	it("prunes a candidate when same-uid unreadable fd belongs to an unrelated pid", () => {
+		const root = fixture();
+		const candidate = addRun(root, "unrelated-fd", "complete", 1, { pid: 88 });
+		const uid = process.getuid?.() ?? 1000;
+		const procRoot = fakeProc(root, "77", `Uid:\t${uid}\t${uid}\t${uid}\t${uid}`, "directory");
+		const summary = gcWithUnreadableFdTable(root, procRoot, "77");
+		assert.equal(fs.existsSync(candidate), false);
+		assert.equal(summary.pruned, 1);
+		assert.equal(summary.skippedSameUidUnreadableUnrelated, 1);
+		assert.equal(summary.keptSameUidUnreadable, 0);
+	});
+
+	it("keeps only the candidate owned by a same-uid unreadable fd pid and counts both decisions", () => {
+		const root = fixture();
+		const owned = addRun(root, "owned-fd", "complete", 1, { pid: 77 });
+		const unrelated = addRun(root, "other-fd", "complete", 1, { pid: 88 });
+		const uid = process.getuid?.() ?? 1000;
+		const procRoot = fakeProc(root, "77", `Uid:\t${uid}\t${uid}\t${uid}\t${uid}`, "directory");
+		const lines: string[] = [];
+		const summary = gcWithUnreadableFdTable(root, procRoot, "77", (line) => lines.push(line));
+		assert.equal(fs.existsSync(owned), true);
+		assert.equal(fs.existsSync(unrelated), false);
+		assert.equal(summary.keptSameUidUnreadable, 1);
+		assert.equal(summary.skippedSameUidUnreadableUnrelated, 1);
+		assert.match(lines[0]!, /kept_same_uid_unreadable=1/);
+		assert.match(lines[0]!, /skipped_same_uid_unreadable_unrelated=1/);
 	});
 
 	it("keeps a candidate whose open descriptor names a deleted file", () => {
@@ -598,8 +634,8 @@ describe("async run retention", () => {
 		// Cast past the host-options type on purpose: this is the call a benchmark or a test
 		// outgrowing pruneAsyncRunDirs would make, and it must not quietly use the real scan.
 		const summary = await runAsyncRunGc({
-			log: (line) => lines.push(line),
-			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
+			log: (line: string) => lines.push(line),
+			scanOpenFds: () => ({ complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] }),
 		} as unknown as Parameters<typeof runAsyncRunGc>[0]);
 		assert.equal(summary, null);
 		assert.deepEqual(lines, ["[subagent async-run GC] failed: scanOpenFds cannot cross a worker thread; call pruneAsyncRunDirs directly"]);

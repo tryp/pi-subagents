@@ -23,6 +23,7 @@ export interface FdScanResult {
 	scannedReadableForeign: number;
 	foreignUnreadable: number;
 	sameUidUnreadable: number;
+	sameUidUnreadablePids: number[];
 	uidUnverifiable: number;
 	procStatusErrors: Record<string, number>;
 	fdTableErrors: Record<string, number>;
@@ -47,7 +48,7 @@ export interface AsyncRunGcSummary {
 	bytesWouldReclaim: number;
 	bytesBefore: number;
 	bytesAfter: number;
-	fdScan: { complete: boolean; unreadable: number; foreignUid: number; foreignUnreadable: number; sameUidUnreadable: number; uidUnverifiable: number; procStatusErrors: Record<string, number>; fdTableErrors: Record<string, number>; fdEntryErrors: Record<string, number>; sameUidFdErrorCodes: Record<string, number>; foreignFdErrorCodes: Record<string, number>; scanTruncated: boolean };
+	fdScan: { complete: boolean; unreadable: number; foreignUid: number; foreignUnreadable: number; sameUidUnreadable: number; sameUidUnreadablePids: number[]; uidUnverifiable: number; procStatusErrors: Record<string, number>; fdTableErrors: Record<string, number>; fdEntryErrors: Record<string, number>; sameUidFdErrorCodes: Record<string, number>; foreignFdErrorCodes: Record<string, number>; scanTruncated: boolean };
 	scannedReadableForeign: number;
 	skippedUnreadableForeignProvenUnreachable: number;
 	keptUnreadableForeignReachable: number;
@@ -57,6 +58,7 @@ export interface AsyncRunGcSummary {
 	keptForeignOwner: number;
 	keptStatError: number;
 	keptSameUidUnreadable: number;
+	skippedSameUidUnreadableUnrelated: number;
 	keptWorldAccessible: number;
 	keptUidUnverifiable: number;
 	keptOwnerAlive: number;
@@ -259,6 +261,7 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 	let foreignUnreadable = 0;
 	const unreadableForeignUids = new Set<number>();
 	let sameUidUnreadable = 0;
+	const sameUidUnreadablePids = new Set<number>();
 	let uidUnverifiable = 0;
 	const procStatusErrors: Record<string, number> = {};
 	const fdTableErrors: Record<string, number> = {};
@@ -269,7 +272,7 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 	try {
 		procEntries = fs.readdirSync(procRoot, { withFileTypes: true });
 	} catch {
-		return { complete: false, unreadable: 1, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 1, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] };
+		return { complete: false, unreadable: 1, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 1, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] };
 	}
 	const processEntries = procEntries.filter((entry) => entry.isDirectory() && /^\d+$/.test(entry.name));
 	if (processEntries.length > MAX_PROC_ENTRIES) { complete = false; scanTruncated = true; }
@@ -313,7 +316,10 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 			if (isForeign) {
 				foreignUnreadable++;
 				unreadableForeignUids.add(uids[0]!);
-			} else sameUidUnreadable++;
+			} else {
+				sameUidUnreadable++;
+				sameUidUnreadablePids.add(Number(procEntry.name));
+			}
 			continue;
 		}
 		if (isForeign) scannedReadableForeign++;
@@ -321,7 +327,7 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 			if (++scannedFds > MAX_FD_ENTRIES) {
 				complete = false;
 				scanTruncated = true;
-				return { complete, unreadable, foreignUid, scannedReadableForeign, foreignUnreadable, sameUidUnreadable, uidUnverifiable, procStatusErrors, fdTableErrors, fdEntryErrors, sameUidFdErrorCodes, foreignFdErrorCodes, scanTruncated, unreadableForeignUids: [...unreadableForeignUids], openPaths: [...openPaths] };
+				return { complete, unreadable, foreignUid, scannedReadableForeign, foreignUnreadable, sameUidUnreadable, sameUidUnreadablePids: [...sameUidUnreadablePids], uidUnverifiable, procStatusErrors, fdTableErrors, fdEntryErrors, sameUidFdErrorCodes, foreignFdErrorCodes, scanTruncated, unreadableForeignUids: [...unreadableForeignUids], openPaths: [...openPaths] };
 			}
 			let target: string;
 			try {
@@ -336,7 +342,10 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 				if (isForeign) {
 					foreignUnreadable++;
 					unreadableForeignUids.add(uids[0]!);
-				} else sameUidUnreadable++;
+				} else {
+					sameUidUnreadable++;
+					sameUidUnreadablePids.add(Number(procEntry.name));
+				}
 				continue;
 			}
 			// Resolution happens once per root in the index, not once per (root, target)
@@ -347,7 +356,7 @@ export function scanProcOpenFds(paths: string[], procRoot = "/proc"): FdScanResu
 			if (holding !== undefined) openPaths.add(holding);
 		}
 	}
-	return { complete, unreadable, foreignUid, scannedReadableForeign, foreignUnreadable, sameUidUnreadable, uidUnverifiable, procStatusErrors, fdTableErrors, fdEntryErrors, sameUidFdErrorCodes, foreignFdErrorCodes, scanTruncated, unreadableForeignUids: [...unreadableForeignUids], openPaths: [...openPaths] };
+	return { complete, unreadable, foreignUid, scannedReadableForeign, foreignUnreadable, sameUidUnreadable, sameUidUnreadablePids: [...sameUidUnreadablePids], uidUnverifiable, procStatusErrors, fdTableErrors, fdEntryErrors, sameUidFdErrorCodes, foreignFdErrorCodes, scanTruncated, unreadableForeignUids: [...unreadableForeignUids], openPaths: [...openPaths] };
 }
 
 function pathComponents(item: string): string[] | null {
@@ -586,7 +595,7 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 	const totalPaths = [...new Set(candidates.flatMap((candidate) => candidate.paths))];
 	const fdScan: FdScanResult = totalPaths.length
 		? scan(totalPaths, procRoot)
-		: { complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] };
+		: { complete: true, unreadable: 0, foreignUid: 0, scannedReadableForeign: 0, foreignUnreadable: 0, sameUidUnreadable: 0, sameUidUnreadablePids: [], uidUnverifiable: 0, procStatusErrors: {}, fdTableErrors: {}, fdEntryErrors: {}, sameUidFdErrorCodes: {}, foreignFdErrorCodes: {}, scanTruncated: false, unreadableForeignUids: [], openPaths: [] };
 	let aclScanCandidates = 0;
 	if (fdScan.foreignUnreadable > 0 && fdScan.unreadableForeignUids.length > 0) {
 		const ourUid = typeof process.getuid === "function" ? process.getuid() : null;
@@ -624,6 +633,7 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 			unreadable: fdScan.unreadable,
 			foreignUid: fdScan.foreignUid,
 			sameUidUnreadable: fdScan.sameUidUnreadable,
+			sameUidUnreadablePids: fdScan.sameUidUnreadablePids,
 			uidUnverifiable: fdScan.uidUnverifiable,
 			procStatusErrors: fdScan.procStatusErrors,
 			fdTableErrors: fdScan.fdTableErrors,
@@ -642,6 +652,7 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 		keptForeignOwner: 0,
 		keptStatError: 0,
 		keptSameUidUnreadable: 0,
+		skippedSameUidUnreadableUnrelated: 0,
 		keptWorldAccessible: 0,
 		keptUidUnverifiable: 0,
 		keptOwnerAlive: 0,
@@ -681,11 +692,17 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 			continue;
 		}
 		if (fdScan.sameUidUnreadable > 0) {
-			summary.keptSameUidUnreadable++;
-			keep("same-uid-unreadable-fd");
-			continue;
+			if (candidate.pidSet.some((pid) => fdScan.sameUidUnreadablePids.includes(pid))) {
+				summary.keptSameUidUnreadable++;
+				keep("same-uid-unreadable-fd");
+				continue;
+			}
+			// An unreadable descriptor belongs to the reported PID. A PID outside this run's
+			// recorded owners cannot be evidence of a live run owner holding its run directory.
+			// Residual risk: another same-uid process may hold a file inside a finished run.
+			summary.skippedSameUidUnreadableUnrelated++;
 		}
-		if (fdScan.scanTruncated || (!fdScan.complete && fdScan.foreignUnreadable === 0)) { keep("incomplete-fd-scan"); continue; }
+		if (fdScan.scanTruncated || (!fdScan.complete && fdScan.foreignUnreadable === 0 && fdScan.sameUidUnreadable === 0)) { keep("incomplete-fd-scan"); continue; }
 		// Both directions of the original containment pair, without the candidate x
 		// openPath cross product: `openPath inside item` is a sorted lookup and
 		// `item inside openPath` is an ancestor walk.
@@ -737,7 +754,7 @@ export function pruneAsyncRunDirs(options: AsyncRunGcOptions = {}): AsyncRunGcSu
 	const outcomeCount = Object.values(summary.outcomes).reduce((sum, count) => sum + count, 0);
 	if (outcomeCount !== summary.examined) throw new Error(`async-run GC candidate outcome mismatch: ${outcomeCount} outcomes for ${summary.examined} candidates`);
 	const blockedUnreadable = summary.keptSameUidUnreadable + summary.keptUidUnverifiable + (summary.kept["incomplete-fd-scan"] ?? 0);
-	const line = `[subagent async-run GC] sweep examined=${summary.examined} collectable=${eligible.length} dryRun=${options.dryRun === true} wouldDelete=${summary.wouldPrune} wouldBytes=${summary.bytesWouldReclaim} deleted=${summary.pruned} bytes=${summary.bytesReclaimed} blockedUnreadable=${blockedUnreadable} blockedWorldAccessible=${summary.keptWorldAccessible} scanned_readable_foreign=${summary.scannedReadableForeign} foreign_unreadable_fd_tables=${summary.fdScan.foreignUnreadable} proc_status_errors=${JSON.stringify(summary.fdScan.procStatusErrors)} fd_table_errors=${JSON.stringify(summary.fdScan.fdTableErrors)} fd_entry_errors=${JSON.stringify(summary.fdScan.fdEntryErrors)} same_uid_fd_errors=${JSON.stringify(summary.fdScan.sameUidFdErrorCodes)} foreign_fd_errors=${JSON.stringify(summary.fdScan.foreignFdErrorCodes)} skipped_unreadable_foreign_proven_unreachable=${summary.skippedUnreadableForeignProvenUnreachable} kept_unreadable_foreign_reachable=${summary.keptUnreadableForeignReachable} acl_scan_candidates=${summary.aclScanCandidates} kept_unknown_uid=${summary.keptUnknownUid} kept_acl=${summary.keptAcl} kept_foreign_owner=${summary.keptForeignOwner} kept_stat_error=${summary.keptStatError} kept_missing_status=${summary.keptMissingStatus} kept_unreadable_status_foreign=${summary.keptUnreadableStatusForeign} status_errors=${JSON.stringify(summary.statusErrors)} keptOwnerAlive=${summary.keptOwnerAlive} outcomes=${JSON.stringify(summary.outcomes)} kept=${JSON.stringify(summary.kept)} bytesBefore=${summary.bytesBefore} bytesAfter=${summary.bytesAfter} fdScanComplete=${summary.fdScan.complete} unreadableFds=${summary.fdScan.unreadable}`;
+	const line = `[subagent async-run GC] sweep examined=${summary.examined} collectable=${eligible.length} dryRun=${options.dryRun === true} wouldDelete=${summary.wouldPrune} wouldBytes=${summary.bytesWouldReclaim} deleted=${summary.pruned} bytes=${summary.bytesReclaimed} blockedUnreadable=${blockedUnreadable} blockedWorldAccessible=${summary.keptWorldAccessible} scanned_readable_foreign=${summary.scannedReadableForeign} foreign_unreadable_fd_tables=${summary.fdScan.foreignUnreadable} proc_status_errors=${JSON.stringify(summary.fdScan.procStatusErrors)} fd_table_errors=${JSON.stringify(summary.fdScan.fdTableErrors)} fd_entry_errors=${JSON.stringify(summary.fdScan.fdEntryErrors)} same_uid_fd_errors=${JSON.stringify(summary.fdScan.sameUidFdErrorCodes)} foreign_fd_errors=${JSON.stringify(summary.fdScan.foreignFdErrorCodes)} skipped_unreadable_foreign_proven_unreachable=${summary.skippedUnreadableForeignProvenUnreachable} kept_unreadable_foreign_reachable=${summary.keptUnreadableForeignReachable} acl_scan_candidates=${summary.aclScanCandidates} kept_unknown_uid=${summary.keptUnknownUid} kept_acl=${summary.keptAcl} kept_foreign_owner=${summary.keptForeignOwner} kept_stat_error=${summary.keptStatError} kept_missing_status=${summary.keptMissingStatus} kept_unreadable_status_foreign=${summary.keptUnreadableStatusForeign} kept_same_uid_unreadable=${summary.keptSameUidUnreadable} skipped_same_uid_unreadable_unrelated=${summary.skippedSameUidUnreadableUnrelated} status_errors=${JSON.stringify(summary.statusErrors)} keptOwnerAlive=${summary.keptOwnerAlive} outcomes=${JSON.stringify(summary.outcomes)} kept=${JSON.stringify(summary.kept)} bytesBefore=${summary.bytesBefore} bytesAfter=${summary.bytesAfter} fdScanComplete=${summary.fdScan.complete} unreadableFds=${summary.fdScan.unreadable}`;
 	options.log?.(line);
 	return summary;
 }
