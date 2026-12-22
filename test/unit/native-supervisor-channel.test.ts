@@ -168,6 +168,37 @@ describe("native supervisor channel", () => {
 		assert.equal(sent.some((message) => message.details?.id === otherId), false);
 	});
 
+	it("caches parsed request files so unrelated sessions are not reread on every poll", async () => {
+		const currentSessionId = `session-${randomUUID()}`;
+		const otherSessionId = `session-${randomUUID()}`;
+		const otherRunId = `run-${randomUUID()}`;
+		const otherRequestId = writeRequest({ sessionId: otherSessionId, runId: otherRunId });
+		const otherFile = requestFile(otherRunId, otherRequestId);
+		let otherReads = 0;
+		const ctx = {
+			cwd: process.cwd(),
+			hasUI: false,
+			sessionManager: { getSessionId: () => currentSessionId, getSessionFile: () => null, getEntries: () => [] },
+		};
+		const pi = {
+			getAllTools: () => [],
+			registerTool: () => {},
+			sendMessage: () => {},
+			getSessionName: () => "shared-name",
+		};
+		const channel = createNativeSupervisorChannelImpl(pi as never, makeState(currentSessionId, ctx), {
+			channelRoot: TEST_CHANNEL_ROOT,
+			readFileSync: (file, encoding) => {
+				if (file === otherFile) otherReads++;
+				return fs.readFileSync(file, encoding);
+			},
+		});
+		channel.start();
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		channel.dispose();
+		assert.equal(otherReads, 1, "unchanged other-session request must not be reread on later polls");
+	});
+
 	it("skips request scanning with only terminal child runs and resumes when one is live", () => {
 		const currentSessionId = `session-${randomUUID()}`;
 		const runId = `run-${randomUUID()}`;

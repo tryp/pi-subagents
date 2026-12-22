@@ -197,6 +197,30 @@ describe("nested event parsing and projection", () => {
 		assert.equal(control.nestedChildren?.[0]?.id, "nested-a");
 	});
 
+	it("caches projections until a new event file arrives", () => {
+		const route = trackRoute();
+		writeNestedEvent(route, {
+			type: "subagent.nested.started",
+			ts: 100,
+			parentRunId: "root-run",
+			parentStepIndex: 1,
+			child: child("nested-cache", "running", 100),
+		});
+		const first = projectNestedEvents(route);
+		const cached = projectNestedEvents(route);
+		assert.strictEqual(cached, first, "unchanged route should reuse the cached projection");
+		writeNestedEvent(route, {
+			type: "subagent.nested.updated",
+			ts: 200,
+			parentRunId: "root-run",
+			parentStepIndex: 1,
+			child: { ...child("nested-cache", "running", 200), currentTool: "read" },
+		});
+		const refreshed = projectNestedEvents(route);
+		assert.notStrictEqual(refreshed, first);
+		assert.equal(refreshed.children[0]?.currentTool, "read");
+	});
+
 	it("attaches root children to visible step slices by original step index", () => {
 		const route = trackRoute();
 		writeNestedEvent(route, {

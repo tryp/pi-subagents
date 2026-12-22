@@ -36,6 +36,25 @@ const MAX_STEPS = 12;
 const MAX_CHILDREN = 16;
 const MAX_DEPTH = 3;
 
+function statSignature(target: string): string {
+	try {
+		const stat = fs.statSync(target);
+		return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+		return "unstatable";
+	}
+}
+
+interface NestedProjectionCacheEntry {
+	routeKey: string;
+	registrySignature: string;
+	eventsSignature: string;
+	registry: NestedRegistry;
+}
+
+const nestedProjectionCache = new Map<string, NestedProjectionCacheEntry>();
+
 type NestedStatusEventType = "subagent.nested.started" | "subagent.nested.updated" | "subagent.nested.completed";
 type NestedControlResultEventType = "subagent.nested.control-result";
 
@@ -677,6 +696,15 @@ export function readNestedRegistry(route: NestedRoute): NestedRegistry {
 
 export function projectNestedEvents(route: NestedRoute): NestedRegistry {
 	validateRouteShape(route);
+	const cacheKey = path.resolve(route.eventSink);
+	const routeKey = `${route.rootRunId}:${route.capabilityToken}`;
+	const registryFile = registryPath(route);
+	const registrySignature = statSignature(registryFile);
+	const eventsSignature = statSignature(route.eventSink);
+	const cached = nestedProjectionCache.get(cacheKey);
+	if (cached && cached.routeKey === routeKey && cached.registrySignature === registrySignature && cached.eventsSignature === eventsSignature) {
+		return cached.registry;
+	}
 	let registry = readNestedRegistry(route);
 	const seen = new Set(registry.processedEvents);
 	let changed = false;
@@ -710,8 +738,18 @@ export function projectNestedEvents(route: NestedRoute): NestedRegistry {
 		// Parent projection is the only writer to this sidecar registry. Child and
 		// runner processes only create immutable event files, so parent status.json
 		// remains owned by the existing runner writer and is never rewritten here.
-		writeAtomicJson(registryPath(route), registry);
+		writeAtomicJson(registryFile, registry);
 	}
+	if (nestedProjectionCache.size >= 256) {
+		const firstKey = nestedProjectionCache.keys().next().value;
+		if (firstKey !== undefined) nestedProjectionCache.delete(firstKey);
+	}
+	nestedProjectionCache.set(cacheKey, {
+		routeKey,
+		registrySignature: statSignature(registryFile),
+		eventsSignature: statSignature(route.eventSink),
+		registry,
+	});
 	return registry;
 }
 

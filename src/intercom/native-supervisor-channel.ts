@@ -334,9 +334,13 @@ export function registerNativeSupervisorClient(pi: ExtensionAPI, options: { incl
 	}
 }
 
-function parseRequestFile(file: string, channelDir: string): PendingSupervisorRequest | undefined {
+function parseRequestFile(
+	file: string,
+	channelDir: string,
+	readFileSync: (file: string, encoding: "utf-8") => string = (pathValue, encoding) => fs.readFileSync(pathValue, encoding),
+): PendingSupervisorRequest | undefined {
 	try {
-		const parsed = JSON.parse(fs.readFileSync(file, "utf-8")) as Partial<SupervisorRequest>;
+		const parsed = JSON.parse(readFileSync(file, "utf-8")) as Partial<SupervisorRequest>;
 		if (parsed.type !== "subagent.supervisor.request") return undefined;
 		const requestId = typeof parsed.requestId === "string" && parsed.requestId
 			? parsed.requestId
@@ -662,14 +666,53 @@ function buildParentIntercomTool(pending: Map<string, PendingSupervisorRequest>,
 export function createNativeSupervisorChannel(
 	pi: ExtensionAPI,
 	state: SubagentState,
-	options: { channelRoot?: string } = {},
+	options: {
+		channelRoot?: string;
+		readFileSync?: (file: string, encoding: "utf-8") => string;
+	} = {},
 ): { start: () => void; dispose: () => void; pending: Map<string, PendingSupervisorRequest> } {
 	const channelRoot = options.channelRoot ?? SUPERVISOR_CHANNEL_ROOT;
+	const readFileSync = options.readFileSync ?? ((file: string, encoding: "utf-8") => fs.readFileSync(file, encoding));
 	const pending = new Map<string, PendingSupervisorRequest>();
 	const seenFiles = new Set<string>();
 	const droppedFiles = new Set<string>();
+	const parsedRequestCache = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; request: PendingSupervisorRequest | undefined }>();
 	let poller: ReturnType<typeof setInterval> | undefined;
 	let lastStaleCleanupAt = 0;
+
+	const readRequestFile = (file: string, channelDir: string): PendingSupervisorRequest | undefined => {
+		let stat: fs.Stats;
+		try {
+			stat = fs.statSync(file);
+		} catch {
+			parsedRequestCache.delete(file);
+			return undefined;
+		}
+		const cached = parsedRequestCache.get(file);
+		if (
+			cached &&
+			cached.mtimeMs === stat.mtimeMs &&
+			cached.ctimeMs === stat.ctimeMs &&
+			cached.size === stat.size &&
+			cached.ino === stat.ino
+		) {
+			return cached.request;
+		}
+		const request = parseRequestFile(file, channelDir, readFileSync);
+		parsedRequestCache.delete(file);
+		parsedRequestCache.set(file, {
+			mtimeMs: stat.mtimeMs,
+			ctimeMs: stat.ctimeMs,
+			size: stat.size,
+			ino: stat.ino,
+			request,
+		});
+		if (parsedRequestCache.size > 2048) {
+			const firstKey = parsedRequestCache.keys().next().value;
+			if (firstKey !== undefined) parsedRequestCache.delete(firstKey);
+		}
+		return request;
+	};
 
 	const registerParentTools = (): void => {
 		if (!hasTool(pi, NATIVE_SUPERVISOR_TOOL_NAME)) pi.registerTool(buildParentIntercomTool(pending, state, NATIVE_SUPERVISOR_TOOL_NAME));
@@ -705,12 +748,12 @@ export function createNativeSupervisorChannel(
 	const poll = (): void => {
 		cleanupStaleChannelsIfDue();
 		const ctx = state.lastUiContext;
-		if (!ctx) {
+			if (!ctx) {
 			const sessionId = state.currentSessionId;
 			if (!sessionId) return;
 			for (const { channelDir, file } of listRequestFiles(channelRoot)) {
 				if (seenFiles.has(file) || droppedFiles.has(file)) continue;
-				const request = parseRequestFile(file, channelDir);
+				const request = readRequestFile(file, channelDir);
 				if (request?.orchestratorSessionId === sessionId) recordDropped(file, request, "no_ui_context");
 			}
 			return;
@@ -718,7 +761,7 @@ export function createNativeSupervisorChannel(
 		if (!hasLiveChildRuns(state)) {
 			for (const { channelDir, file } of listRequestFiles(channelRoot)) {
 				if (seenFiles.has(file) || droppedFiles.has(file)) continue;
-				const request = parseRequestFile(file, channelDir);
+				const request = readRequestFile(file, channelDir);
 				if (request && requestMatchesContext(request, state, ctx)) recordDropped(file, request, "no_live_children");
 			}
 			return;
@@ -727,7 +770,7 @@ export function createNativeSupervisorChannel(
 		const now = Date.now();
 		for (const { channelDir, file } of listRequestFiles(channelRoot)) {
 			if (seenFiles.has(file)) continue;
-			const request = parseRequestFile(file, channelDir);
+			const request = readRequestFile(file, channelDir);
 			if (!request || !requestMatchesContext(request, state, ctx)) continue;
 			const lifecycle = requestLifecycle(request, state, undefined, now);
 			if (lifecycle !== "pending") {
@@ -782,6 +825,7 @@ export function createNativeSupervisorChannel(
 			poller = undefined;
 			pending.clear();
 			seenFiles.clear();
+			parsedRequestCache.clear();
 		},
 		pending,
 	};

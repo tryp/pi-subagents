@@ -88,6 +88,7 @@ export function getAgentDir(): string {
 	return configured || path.join(os.homedir(), getConfigDirName(), "agent");
 }
 
+const MAX_STATUS_CACHE_ENTRIES = 1024;
 const statusCache = new Map<string, { mtime: number; ctime: number; size: number; ino: number; status: AsyncStatus }>();
 
 function getErrorMessage(error: unknown): string {
@@ -130,6 +131,10 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 		&& cached.size === stat.size
 		&& cached.ino === stat.ino
 	) {
+		// Refresh insertion order so a session with many runs does not thrash the
+		// cache in one scan order; 50 entries was smaller than real session run counts.
+		statusCache.delete(statusPath);
+		statusCache.set(statusPath, cached);
 		return cached.status;
 	}
 
@@ -152,6 +157,7 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 		});
 	}
 
+	statusCache.delete(statusPath);
 	statusCache.set(statusPath, {
 		mtime: stat.mtimeMs,
 		ctime: stat.ctimeMs,
@@ -159,7 +165,7 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 		ino: stat.ino,
 		status,
 	});
-	if (statusCache.size > 50) {
+	if (statusCache.size > MAX_STATUS_CACHE_ENTRIES) {
 		const firstKey = statusCache.keys().next().value;
 		if (firstKey) statusCache.delete(firstKey);
 	}
